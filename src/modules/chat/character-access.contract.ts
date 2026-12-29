@@ -1,4 +1,5 @@
 import type { AttributeKey } from '@shared/rules/attributes.js';
+import type { Condition } from '@shared/rules/conditions.js';
 
 /**
  * Consumer-owned cross-domain contract. The realtime slice needs to resolve a
@@ -46,6 +47,29 @@ export interface CharacterSkillRef {
   proficiencyBonus: number;
 }
 
+export interface SetConditionsInput {
+  sessionId: string;
+  playerId: string;
+  characterId: string;
+  expectedVersion: number;
+  conditions: Condition[];
+}
+
+export interface SetConditionsResult {
+  changed: boolean;
+  characterId: string;
+  conditions: Condition[];
+  version: number;
+}
+
+export type SetConditionsOutcome =
+  | ({ status: 'ok' } & SetConditionsResult)
+  | { status: 'session-not-found' }
+  | { status: 'game-not-found' }
+  | { status: 'not-master' }
+  | { status: 'character-not-found' }
+  | { status: 'conflict' };
+
 export interface CharacterAccess {
   findById(characterId: string): Promise<CharacterSnapshot | null>;
   findSkillById(skillId: string): Promise<SkillRef | null>;
@@ -72,4 +96,8 @@ export interface CharacterAccess {
     delta: number,
     log: VitalsChangeLog,
   ): Promise<HpChangeResult>;
+  setConditions(
+    input: SetConditionsInput,
+    timeLeft?: () => number,
+  ): Promise<SetConditionsOutcome>;
 }

@@ -140,3 +140,53 @@ describe('private dice transport', () => {
     });
   });
 });
+
+describe('conditions transport', () => {
+  it('parses master.set-conditions and sends character.conditions-changed', () => {
+    const command = {
+      type: 'master.set-conditions',
+      sessionId: '11111111-1111-4111-8111-111111111111',
+      requestId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+      characterId: '44444444-4444-4444-8444-444444444444',
+      expectedVersion: 1,
+      conditions: ['envenenado', 'caído'],
+    };
+    const event = {
+      type: 'character.conditions-changed' as const,
+      requestId: command.requestId,
+      characterId: command.characterId,
+      version: 2,
+      conditions: ['caído', 'envenenado'] as ('caído' | 'envenenado')[],
+    };
+
+    expect(parseFrame(Buffer.from(JSON.stringify(command)))).toEqual(command);
+    const send = vi.fn();
+    sinkFor({ send } as unknown as WebSocket)(event);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(send.mock.calls[0]![0])).toEqual(event);
+  });
+
+  it('rejects unsorted character.conditions-changed on the wire and logs sanitized error', () => {
+    const send = vi.fn();
+    const logger = { error: vi.fn() };
+    sinkFor({ send } as unknown as WebSocket, {
+      logger,
+      playerId: '55555555-5555-4555-8555-555555555555',
+    })({
+      type: 'character.conditions-changed',
+      requestId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+      characterId: '44444444-4444-4444-8444-444444444444',
+      version: 2,
+      conditions: ['envenenado', 'caído'],
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: 'serialize',
+        errorClass: 'ValidationError',
+        type: 'character.conditions-changed',
+      }),
+      expect.any(String),
+    );
+  });
+});

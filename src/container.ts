@@ -50,6 +50,7 @@ import type { PlayerDirectory } from '@shared/player-directory/player-directory.
 import type { SkillCatalog } from '@modules/rules/skill-catalog.contract.js';
 import { RollDiceService } from '@modules/chat/roll-dice/roll-dice.service.js';
 import { RollPrivateDiceService } from '@modules/chat/roll-private-dice/roll-private-dice.service.js';
+import { SetConditionsService } from '@modules/chat/set-conditions/set-conditions.service.js';
 import { RollInitiativeService } from '@modules/chat/roll-initiative/roll-initiative.service.js';
 import { RollMonsterTestService } from '@modules/chat/roll-monster-test/roll-monster-test.service.js';
 import { SendMessageService } from '@modules/chat/send-message/send-message.service.js';
@@ -327,6 +328,7 @@ export function buildContainer(deps: {
         ),
         sendMessage: new SendMessageService(chatMessages, gameAccess, bus),
         rollPrivateDice: new RollPrivateDiceService(reader, systemRng),
+        setConditions: new SetConditionsService(characterAccess),
         rollDice: new RollDiceService(
           chatMessages,
           gameAccess,

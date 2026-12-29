@@ -238,3 +238,76 @@ describe('ChatMessageWireSchema authorRole', () => {
     expect(ChatMessageWireSchema.safeParse(withoutRole).success).toBe(false);
   });
 });
+
+describe('character conditions frames', () => {
+  const command = {
+    type: 'master.set-conditions',
+    sessionId: '11111111-1111-4111-8111-111111111111',
+    requestId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+    characterId: '44444444-4444-4444-8444-444444444444',
+    expectedVersion: 3,
+    conditions: ['envenenado', 'paralisado'],
+  };
+  const event = {
+    type: 'character.conditions-changed',
+    requestId: command.requestId,
+    characterId: command.characterId,
+    version: 4,
+    conditions: ['paralisado', 'envenenado'],
+  };
+
+  it('accepts valid inbound commands and canonical outbound events', () => {
+    expect(InboundFrameSchema.parse(command)).toEqual(command);
+    expect(
+      InboundFrameSchema.parse({ ...command, conditions: [] }),
+    ).toMatchObject({ conditions: [] });
+    expect(
+      InboundFrameSchema.parse({
+        ...command,
+        conditions: ['paralisado', 'caído', 'imobilizado', 'envenenado'],
+      }),
+    ).toMatchObject({
+      conditions: ['paralisado', 'caído', 'imobilizado', 'envenenado'],
+    });
+    expect(OutboundEventSchema.parse(event)).toEqual(event);
+    expect(
+      OutboundEventSchema.parse({ ...event, conditions: [] }),
+    ).toMatchObject({ conditions: [] });
+  });
+
+  it.each([
+    { conditions: ['caído', 'caído'] },
+    { conditions: ['caido'] },
+    { conditions: ['desconhecido'] },
+    { conditions: [null] },
+    {
+      conditions: [
+        'paralisado',
+        'caído',
+        'imobilizado',
+        'envenenado',
+        'paralisado',
+      ],
+    },
+    { expectedVersion: -1 },
+    { expectedVersion: 2147483648 },
+    { requestId: command.requestId.replace('-4', '-1') },
+    { extra: true },
+  ])('rejects invalid command %j', (override) => {
+    expect(
+      InboundFrameSchema.safeParse({ ...command, ...override }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    { conditions: ['caído', 'paralisado'] },
+    { conditions: ['caído', 'caído'] },
+    { conditions: ['inventada'] },
+    { version: -1 },
+    { sessionId: command.sessionId },
+  ])('rejects invalid event %j', (override) => {
+    expect(
+      OutboundEventSchema.safeParse({ ...event, ...override }).success,
+    ).toBe(false);
+  });
+});
