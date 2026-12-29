@@ -1,8 +1,9 @@
 import type {
   AppendLogInput,
   GameSession,
-  Page,
+  LogQuery,
   SessionLog,
+  SessionLogPage,
 } from './session.entity.js';
 
 export interface SessionRepository {
@@ -11,5 +12,5 @@ export interface SessionRepository {
   findById(sessionId: string): Promise<GameSession | null>;
   end(sessionId: string): Promise<GameSession>;
   appendLog(input: AppendLogInput): Promise<SessionLog>;
-  listLogs(sessionId: string, page: Page): Promise<SessionLog[]>;
+  listLogs(sessionId: string, query: LogQuery): Promise<SessionLogPage>;
 }

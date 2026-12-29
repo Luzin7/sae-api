@@ -14,7 +14,7 @@ import type {
   ChatMessageRepository,
   ChatSessionRef,
 } from '@modules/chat/chat.repository.js';
-import { db } from '../index.js';
+import { type Database, db } from '../index.js';
 import { isUniqueViolation } from '../pg-errors.js';
 import { session, sessionLog } from '../schema.js';
 import { insertSessionLog } from './session-log.js';
@@ -40,10 +40,12 @@ function toChatMessage(row: SessionLogRow): StoredChatMessage {
   };
 }
 
-export function chatMessageRepository(): ChatMessageRepository {
+export function chatMessageRepository(
+  database: Database = db,
+): ChatMessageRepository {
   return {
     async findSession(sessionId: string): Promise<ChatSessionRef | null> {
-      const [row] = await db
+      const [row] = await database
         .select({ id: session.id, gameId: session.gameId })
         .from(session)
         .where(eq(session.id, sessionId))
@@ -55,7 +57,7 @@ export function chatMessageRepository(): ChatMessageRepository {
     async appendChat(
       input: AppendChatMessageInput,
     ): Promise<StoredChatMessage> {
-      const [row] = await db
+      const [row] = await database
         .insert(sessionLog)
         .values({
           sessionId: input.sessionId,
@@ -71,7 +73,7 @@ export function chatMessageRepository(): ChatMessageRepository {
 
     async appendLog(input: AppendSessionLogInput): Promise<void> {
       try {
-        await insertSessionLog(db, input);
+        await insertSessionLog(database, input);
       } catch (error) {
         if (isUniqueViolation(error, TEST_ROLL_UNIQUE)) {
           throw new ChatAlreadyRolledError();
@@ -84,7 +86,7 @@ export function chatMessageRepository(): ChatMessageRepository {
       sessionId: string,
       limit: number,
     ): Promise<StoredChatMessage[]> {
-      const rows = await db
+      const rows = await database
         .select()
         .from(sessionLog)
         .where(
@@ -103,7 +105,7 @@ export function chatMessageRepository(): ChatMessageRepository {
       sessionId: string,
       testId: string,
     ): Promise<TestDeclaredPayload | null> {
-      const [row] = await db
+      const [row] = await database
         .select({ payload: sessionLog.payload })
         .from(sessionLog)
         .where(
@@ -125,7 +127,7 @@ export function chatMessageRepository(): ChatMessageRepository {
     async findLatestTest(
       sessionId: string,
     ): Promise<TestDeclaredPayload | null> {
-      const [row] = await db
+      const [row] = await database
         .select({ payload: sessionLog.payload })
         .from(sessionLog)
         .where(
@@ -134,7 +136,7 @@ export function chatMessageRepository(): ChatMessageRepository {
             eq(sessionLog.eventType, 'test_declared'),
           ),
         )
-        .orderBy(desc(sessionLog.createdAt))
+        .orderBy(desc(sessionLog.createdAt), desc(sessionLog.id))
         .limit(1);
       if (!row) return null;
 
@@ -145,7 +147,7 @@ export function chatMessageRepository(): ChatMessageRepository {
     },
 
     async isTestClosed(sessionId: string, testId: string): Promise<boolean> {
-      const [row] = await db
+      const [row] = await database
         .select({ id: sessionLog.id })
         .from(sessionLog)
         .where(
@@ -165,7 +167,7 @@ export function chatMessageRepository(): ChatMessageRepository {
       testId: string,
       characterId: string,
     ): Promise<boolean> {
-      const [row] = await db
+      const [row] = await database
         .select({ id: sessionLog.id })
         .from(sessionLog)
         .where(
@@ -185,7 +187,7 @@ export function chatMessageRepository(): ChatMessageRepository {
       sessionId: string,
       testId: string,
     ): Promise<string[]> {
-      const rows = await db
+      const rows = await database
         .selectDistinct({
           characterId: sql<string>`${sessionLog.payload}->>'characterId'`,
         })

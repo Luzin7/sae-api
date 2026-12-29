@@ -105,6 +105,7 @@ const TestDeclaredWireSchema = z.object({
   mode: z.enum(['open', 'targeted']),
   targetCharacterId: z.string().nullable(),
   targetName: z.string().nullable(),
+  eligibleCharacterIds: z.array(z.string()).optional(),
 });
 
 const CombatantWireSchema = z.object({

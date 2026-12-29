@@ -1,4 +1,5 @@
 import type { TestDeclaredPayload } from '@modules/session/session.entity.js';
+import type { RollKind } from '@shared/dice/roll.js';
 import type { InitiativeEntry, StoredChatMessage } from './chat.entity.js';
 
 export interface ChatSessionRef {
@@ -9,6 +10,10 @@ export interface ChatSessionRef {
 export interface DiceRollLogPayload {
   expression: string;
   results: number[];
+  result?: number;
+  kind?: RollKind;
+  skillBonus?: number;
+  bExp?: number;
   total: number;
   testId?: string;
   cd?: number;
@@ -79,6 +84,7 @@ export interface TestDeclaredLogPayload {
   mode: 'open' | 'targeted';
   targetCharacterId: string | null;
   targetName: string | null;
+  eligibleCharacterIds?: string[];
 }
 
 export interface TestClosedLogPayload {
