@@ -646,7 +646,13 @@ export function combatRepository(database: Database = db): CombatRepository {
         const stale =
           state.turnIndex !== input.expectedTurnIndex ||
           state.round !== input.expectedRound;
-        if (stale) return { state: toState(state, rows), recovered: [] };
+        if (stale) {
+          return {
+            state: toState(state, rows),
+            recovered: [],
+            advanced: false,
+          };
+        }
 
         const { turnIndex, round } = nextTurnPosition(
           state.turnIndex,
@@ -673,7 +679,7 @@ export function combatRepository(database: Database = db): CombatRepository {
           payload: next,
         });
 
-        return { state: next, recovered: recovery.recovered };
+        return { state: next, recovered: recovery.recovered, advanced: true };
       });
     },
 

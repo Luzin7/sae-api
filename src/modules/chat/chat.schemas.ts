@@ -307,6 +307,13 @@ export const OutboundEventSchema = z.union([
     round: z.number().int(),
     entries: z.array(CombatantWireSchema),
   }),
+  z
+    .object({
+      type: z.literal('session.turn'),
+      characterId: UuidSchema,
+      name: z.string(),
+    })
+    .strict(),
   TestDeclaredWireSchema.extend({ type: z.literal('session.test-declared') }),
   z.object({ type: z.literal('session.test-closed'), testId: z.string() }),
   z.object({

@@ -4,7 +4,7 @@ import {
   requireGameMaster,
 } from '../chat.authorization.js';
 import type { InMemoryMessageBus } from '../chat.bus.js';
-import { chatRoom, type RealtimeEvent } from '../chat.entity.js';
+import { chatRoom } from '../chat.entity.js';
 import type { ChatMessageRepository } from '../chat.repository.js';
 import type { CombatRepository } from '../combat.repository.js';
 import type { GameAccess } from '@shared/game-access/game-access.contract.js';
@@ -34,7 +34,7 @@ export class NextTurnService {
     );
     requireGameMaster(game, input.playerId);
 
-    const { state, recovered } = await this.combat.advanceTurn({
+    const { state, recovered, advanced } = await this.combat.advanceTurn({
       sessionId: input.sessionId,
       playerId: input.playerId,
       expectedTurnIndex: input.expectedTurnIndex,
@@ -50,8 +50,18 @@ export class NextTurnService {
         newPe: change.newEffort,
       });
     }
-    const event: RealtimeEvent = { type: 'session.combat', state };
-    this.bus.publish(room, event);
+    this.bus.publish(room, { type: 'session.combat', state });
+
+    if (!advanced || !state.active) return state;
+    const current = state.entries[state.turnIndex];
+    if (current?.kind !== 'character') return state;
+    if (state.entries.some((entry) => !entry.hasRolled)) return state;
+
+    this.bus.publish(room, {
+      type: 'session.turn',
+      characterId: current.refId,
+      name: current.name,
+    });
 
     return state;
   }

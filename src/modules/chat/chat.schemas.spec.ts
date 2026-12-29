@@ -59,6 +59,27 @@ describe('private dice frames', () => {
   });
 });
 
+describe('OutboundEventSchema session.turn', () => {
+  const turn = {
+    type: 'session.turn',
+    characterId: '22222222-2222-4222-8222-222222222222',
+    name: 'Bia',
+  };
+
+  it('accepts a flat turn notice', () => {
+    expect(OutboundEventSchema.parse(turn)).toEqual(turn);
+  });
+
+  it.each([{ characterId: 'invalid' }, { name: null }, { advanced: true }])(
+    'rejects a turn with %j',
+    (fields) => {
+      expect(
+        OutboundEventSchema.safeParse({ ...turn, ...fields }).success,
+      ).toBe(false);
+    },
+  );
+});
+
 describe('InboundFrameSchema master.next-turn', () => {
   const SESSION_ID = '11111111-1111-4111-8111-111111111111';
 
