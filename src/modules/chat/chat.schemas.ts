@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AFFLICTION_KEYS } from '@shared/rules/afflictions.js';
+import { CONDITIONS, ConditionsSchema } from '@shared/rules/conditions.js';
 import { EffortDeltaSchema } from '@shared/rules/effort.js';
 import { HpDeltaSchema } from '@shared/rules/hp.js';
 
@@ -12,6 +13,13 @@ const RequestId = z
   .regex(
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
   );
+const VersionSchema = z.number().int().min(0).max(2147483647);
+const SortedConditionsSchema = ConditionsSchema.refine((values) =>
+  values.every(
+    (value, index) =>
+      CONDITIONS.filter((label) => values.includes(label))[index] === value,
+  ),
+);
 const Face = z.number().int().min(1).max(20);
 const NonNegativeIntSchema = z.number().int().min(0);
 const AttributeSchema = z.enum([
@@ -30,6 +38,27 @@ const RollPrivate = z
     requestId: RequestId,
     characterId: UuidSchema,
     skillId: UuidSchema,
+  })
+  .strict();
+
+const SetConditions = z
+  .object({
+    type: z.literal('master.set-conditions'),
+    sessionId: UuidSchema,
+    requestId: RequestId,
+    characterId: UuidSchema,
+    expectedVersion: VersionSchema,
+    conditions: ConditionsSchema,
+  })
+  .strict();
+
+const ConditionsChanged = z
+  .object({
+    type: z.literal('character.conditions-changed'),
+    requestId: RequestId,
+    characterId: UuidSchema,
+    version: VersionSchema,
+    conditions: SortedConditionsSchema,
   })
   .strict();
 
@@ -208,6 +237,7 @@ export const InboundFrameSchema = z.discriminatedUnion('type', [
     sessionId: UuidSchema,
     monsterId: UuidSchema,
   }),
+  SetConditions,
   z.object({ type: z.literal('ping') }),
 ]);
 
@@ -293,6 +323,7 @@ export const OutboundEventSchema = z.union([
     type: z.literal('character.advanced'),
     characterId: z.string(),
   }),
+  ConditionsChanged,
   z.object({
     type: z.literal('master.narration'),
     playerId: z.string(),

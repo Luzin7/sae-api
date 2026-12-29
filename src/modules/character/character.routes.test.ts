@@ -1208,4 +1208,63 @@ describe('character advancement on reads', () => {
       remaining: 2,
     });
   });
+
+  it('exposes conditions and version on read endpoints and ignores injected conditions on POST/PATCH', async () => {
+    const characters = makeCharacterRepository();
+    const stored = makeCharacter({
+      version: 3,
+      conditions: ['paralisado', 'envenenado'],
+    });
+    vi.mocked(characters.findById).mockResolvedValue(stored);
+    vi.mocked(characters.findByPlayer).mockResolvedValue([stored]);
+    vi.mocked(characters.findByGame).mockResolvedValue([stored]);
+    vi.mocked(characters.findItems).mockResolvedValue([]);
+    vi.mocked(characters.findSkillDetails).mockResolvedValue([]);
+    vi.mocked(characters.create).mockResolvedValue(
+      makeCreateResult({ character: makeCharacter({ conditions: [] }) }),
+    );
+    const updated = stubUpdateSheet(characters, stored);
+    const membership = makeMembership();
+    vi.mocked(membership.isMember).mockResolvedValue(true);
+    const app = await buildTestApp(makeServices(characters, membership));
+    const headers = { cookie: `token=${makeToken(app)}` };
+    const get = (url: string) => app.inject({ method: 'GET', url, headers });
+
+    const byGame = await get('/characters/game/game-1');
+    const one = await get('/characters/char-1');
+    const sheet = await get('/characters/char-1/sheet');
+
+    expect(byGame.json().characters[0]).toMatchObject({
+      conditions: ['paralisado', 'envenenado'],
+      version: 3,
+    });
+    expect(one.json().character).toMatchObject({
+      conditions: ['paralisado', 'envenenado'],
+      version: 3,
+    });
+    expect(sheet.json().character).toMatchObject({
+      conditions: ['paralisado', 'envenenado'],
+      version: 3,
+    });
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/characters',
+      payload: { ...createPayload(), conditions: ['caído'] },
+      headers,
+    });
+    expect(created.statusCode).toBe(201);
+    expect(vi.mocked(characters.create).mock.calls[0]?.[0]).not.toHaveProperty(
+      'conditions',
+    );
+
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: '/characters/char-1',
+      payload: { version: 3, nickname: 'Novo Nome', conditions: ['caído'] },
+      headers,
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(updated.changes()).not.toHaveProperty('conditions');
+  });
 });

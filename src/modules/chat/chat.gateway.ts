@@ -10,8 +10,13 @@ import {
 } from '@infra/ws/config.js';
 import type { InMemoryMessageBus } from './chat.bus.js';
 import { chatRoom, INACTIVE_COMBAT_STATE } from './chat.entity.js';
-import { ChatForbiddenError, PrivateRollTimeoutError } from './chat.errors.js';
+import {
+  ChatForbiddenError,
+  PrivateRollTimeoutError,
+  SetConditionsTimeoutError,
+} from './chat.errors.js';
 import type { RollPrivateDiceService } from './roll-private-dice/roll-private-dice.service.js';
+import type { SetConditionsService } from './set-conditions/set-conditions.service.js';
 import { type InboundFrame } from './chat.schemas.js';
 import type { NotifierLogger } from './game-session-notifier/game-session-notifier.service.js';
 import {
@@ -48,6 +53,7 @@ export interface ChatServices {
   sendMessage: SendMessageService;
   rollDice: RollDiceService;
   rollPrivateDice: RollPrivateDiceService;
+  setConditions: SetConditionsService;
   changeHp: ChangeHpService;
   changeMonsterHp: ChangeMonsterHpService;
   setMonsterAfflictions: SetMonsterAfflictionsService;
@@ -266,6 +272,11 @@ async function dispatch({ socket, state, frame, opts, receivedAt }: Command) {
       return;
     }
 
+    if (frame.type === 'master.set-conditions') {
+      await deliverSetConditions({ socket, state, frame, opts, receivedAt });
+      return;
+    }
+
     if (frame.type === 'dice.roll') {
       await opts.services.rollDice.execute({
         playerId: state.playerId,
@@ -447,7 +458,9 @@ async function dispatch({ socket, state, frame, opts, receivedAt }: Command) {
 function commandErrorLevel(error: unknown): 'warn' | 'error' {
   if (
     error instanceof DomainError &&
-    (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
+    (error.code === 'FORBIDDEN' ||
+      error.code === 'NOT_FOUND' ||
+      error.code === 'CONFLICT')
   ) {
     return 'warn';
   }
@@ -478,6 +491,8 @@ function databaseFailure(error: unknown): string | undefined {
 function failureClass(error: unknown): string {
   if (error instanceof PrivateRollTimeoutError)
     return 'PrivateRollTimeoutError';
+  if (error instanceof SetConditionsTimeoutError)
+    return 'SetConditionsTimeoutError';
   if (error instanceof DomainError) return error.code;
   const postgres =
     databaseFailure(error) ??
@@ -532,6 +547,82 @@ async function deliverPrivateRoll({
       },
       'private delivery dropped',
     );
+}
+
+type SetConditionsCommand = Command & {
+  frame: { type: 'master.set-conditions' };
+};
+
+async function deliverSetConditions({
+  socket,
+  state,
+  frame,
+  opts,
+  receivedAt,
+}: SetConditionsCommand) {
+  const { playerId, socketId } = state;
+  const { sessionId, requestId, characterId, expectedVersion, conditions } =
+    frame;
+  const room = chatRoom(sessionId);
+  const target = {
+    room,
+    playerId,
+    socketId,
+    membership: opts.bus.membership(room, socketId),
+  };
+  if (!state.rooms.has(sessionId) || !opts.bus.hasRecipient(target)) {
+    throw new ChatForbiddenError();
+  }
+
+  const result = await opts.services.setConditions.execute(
+    {
+      playerId,
+      sessionId,
+      characterId,
+      expectedVersion,
+      conditions,
+    },
+    {
+      receivedAt,
+      onLateCommit: (late) => {
+        opts.logger.warn(
+          {
+            step: frame.type,
+            sessionId,
+            playerId,
+            errorClass: 'LateConditionsCommit',
+          },
+          'late conditions commit published after timeout',
+        );
+        opts.bus.publish(room, {
+          type: 'character.conditions-changed',
+          requestId,
+          characterId: late.characterId,
+          version: late.version,
+          conditions: late.conditions,
+        });
+      },
+    },
+  );
+  const event = {
+    type: 'character.conditions-changed' as const,
+    requestId,
+    characterId: result.characterId,
+    version: result.version,
+    conditions: result.conditions,
+  };
+  if (result.changed) {
+    opts.bus.publish(room, event);
+    return;
+  }
+  if (
+    socket.readyState !== socket.OPEN ||
+    !state.rooms.has(sessionId) ||
+    !opts.bus.hasRecipient(target)
+  ) {
+    return;
+  }
+  sendEvent(socket, event, { logger: opts.logger, playerId });
 }
 
 function withinRateLimit(state: SocketState): boolean {

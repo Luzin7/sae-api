@@ -1,3 +1,4 @@
+import type { Condition } from '@shared/rules/conditions.js';
 import type { AdvancementBalance } from './character.advancement.js';
 import type { Character } from './character.entity.js';
 import type { CharacterView } from './character-view.js';
@@ -34,6 +35,7 @@ export interface CharacterResponse {
   profession: string | null;
   motivation: string | null;
   afflictions: string[];
+  conditions: Condition[];
   socialClass: string | null;
   vaalaques: number;
   bonds: string[];
@@ -86,6 +88,7 @@ export const CharacterPresenter = {
       profession: character.profession,
       motivation: character.motivation,
       afflictions: character.afflictions,
+      conditions: character.conditions,
       socialClass: character.socialClass,
       vaalaques: character.vaalaques,
       bonds: character.bonds,

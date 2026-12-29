@@ -153,6 +153,7 @@ export function makeCharacterAccess(): CharacterAccess {
     findSkillForCharacter: vi.fn(),
     changeHp: vi.fn(),
     changeEffort: vi.fn(),
+    setConditions: vi.fn(),
   };
 }
 

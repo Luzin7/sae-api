@@ -16,6 +16,14 @@ export class PrivateBroadcastError extends ForbiddenError {
 
 export class PrivateRollTimeoutError extends Error {}
 
+export class SetConditionsTimeoutError extends Error {}
+
+export class ChatConditionsVersionConflictError extends ConflictError {
+  constructor() {
+    super('As condições foram alteradas. Recarregue antes de salvar.');
+  }
+}
+
 export class ChatSessionNotFoundError extends NotFoundError {
   constructor() {
     super('Sessão não encontrada.');

@@ -44,6 +44,7 @@ import { MonsterAttackService } from './monster-attack/monster-attack.service.js
 import { NextTurnService } from './next-turn/next-turn.service.js';
 import { RollDiceService } from './roll-dice/roll-dice.service.js';
 import { RollPrivateDiceService } from './roll-private-dice/roll-private-dice.service.js';
+import { SetConditionsService } from './set-conditions/set-conditions.service.js';
 import { RollInitiativeService } from './roll-initiative/roll-initiative.service.js';
 import { RollMonsterTestService } from './roll-monster-test/roll-monster-test.service.js';
 import { SendMessageService } from './send-message/send-message.service.js';
@@ -113,6 +114,7 @@ function buildServices(bus: InMemoryMessageBus) {
     connect: new ConnectService(messages, access, players, bus, combat),
     sendMessage: new SendMessageService(messages, access, bus),
     rollPrivateDice: new RollPrivateDiceService(reader, fixedRng(10)),
+    setConditions: new SetConditionsService(characters),
     rollDice: new RollDiceService(
       messages,
       access,
@@ -1111,6 +1113,385 @@ describe('chatGateway session state', () => {
     client.close();
 
     expect(characters.changeEffort).not.toHaveBeenCalled();
+  });
+});
+
+describe('chatGateway master.set-conditions', () => {
+  const apps: FastifyInstance[] = [];
+
+  afterEach(async () => {
+    await Promise.all(apps.splice(0).map((app) => app.close()));
+  });
+
+  async function buildConditionsRoom() {
+    const logger = { error: vi.fn(), warn: vi.fn() };
+    const app = Fastify();
+    await app.register(websocketPlugin);
+    const bus = new InMemoryMessageBus();
+    const built = buildServices(bus);
+    apps.push(app);
+    await app.register(chatGateway, {
+      services: built.services,
+      bus,
+      verifyWsToken: (token) => token,
+      logger,
+    });
+
+    vi.mocked(built.messages.findSession).mockImplementation(async (id) => ({
+      id,
+      gameId: GAME_ID,
+    }));
+    vi.mocked(built.messages.listRecentChat).mockResolvedValue([]);
+    vi.mocked(built.messages.findLatestTest).mockResolvedValue(null);
+    vi.mocked(built.messages.isTestClosed).mockResolvedValue(false);
+    vi.mocked(built.access.findById).mockResolvedValue({
+      id: GAME_ID,
+      masterId: MASTER_ID,
+    });
+    vi.mocked(built.access.isMember).mockResolvedValue(true);
+    vi.mocked(built.combat.findState).mockResolvedValue(null);
+    vi.mocked(built.characters.findById).mockResolvedValue({
+      id: CHARACTER_ID,
+      gameId: GAME_ID,
+      playerId: PLAYER_ID,
+      name: 'Ana',
+      currentHp: 20,
+      maxHp: 30,
+      currentEffort: 2,
+      maxEffort: 20,
+      bExp: 1,
+      attributes: {
+        cognition: 1,
+        psyche: 1,
+        instinct: 1,
+        constitution: 1,
+        motricity: 1,
+        perception: 1,
+      },
+    });
+    const port = await listen(app);
+    const url = `ws://127.0.0.1:${port}/ws`;
+
+    async function join(token: string, sessionId = SESSION_ID) {
+      const client = collectFrames(`${url}?token=${token}`);
+      client.send({ type: 'session.join', sessionId });
+      await client.waitFor(3);
+      client.frames.length = 0;
+      return client;
+    }
+
+    async function barrier(client: ReturnType<typeof collectFrames>) {
+      client.send({ type: 'ping' });
+      await vi.waitFor(() => expect(client.frames.at(-1)?.type).toBe('pong'));
+      expect(client.frames).toEqual([{ type: 'pong' }]);
+      client.frames.length = 0;
+    }
+
+    const [master, player, masterTab2, otherRoom] = await Promise.all([
+      join(MASTER_ID),
+      join(PLAYER_ID),
+      join(MASTER_ID),
+      join(PLAYER_ID, OTHER_SESSION),
+    ]);
+    vi.mocked(built.messages.appendChat).mockClear();
+    vi.mocked(built.messages.appendLog).mockClear();
+    const clients = [master, player, masterTab2, otherRoom];
+    const frame = {
+      type: 'master.set-conditions',
+      sessionId: SESSION_ID,
+      requestId: REQUEST_ID,
+      characterId: CHARACTER_ID,
+      expectedVersion: 3,
+      conditions: ['envenenado', 'paralisado'],
+    };
+
+    return {
+      ...built,
+      logger,
+      master,
+      player,
+      masterTab2,
+      otherRoom,
+      clients,
+      frame,
+      barrier,
+      url,
+    };
+  }
+
+  it('broadcasts character.conditions-changed to the room when changed is true', async () => {
+    const {
+      characters,
+      messages,
+      master,
+      player,
+      masterTab2,
+      otherRoom,
+      clients,
+      frame,
+      barrier,
+    } = await buildConditionsRoom();
+    vi.mocked(characters.setConditions).mockResolvedValue({
+      status: 'ok',
+      changed: true,
+      characterId: CHARACTER_ID,
+      conditions: ['paralisado', 'envenenado'],
+      version: 4,
+    });
+    const expected = {
+      type: 'character.conditions-changed',
+      requestId: REQUEST_ID,
+      characterId: CHARACTER_ID,
+      version: 4,
+      conditions: ['paralisado', 'envenenado'],
+    };
+    try {
+      master.send(frame);
+      await Promise.all([
+        master.waitFor(1),
+        player.waitFor(1),
+        masterTab2.waitFor(1),
+      ]);
+      expect(master.frames.shift()).toEqual(expected);
+      expect(player.frames.shift()).toEqual(expected);
+      expect(masterTab2.frames.shift()).toEqual(expected);
+      await barrier(otherRoom);
+      expect(messages.appendChat).not.toHaveBeenCalled();
+      expect(messages.appendLog).not.toHaveBeenCalled();
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('replies only to the requester when changed is false', async () => {
+    const { characters, master, clients, frame, barrier } =
+      await buildConditionsRoom();
+    vi.mocked(characters.setConditions).mockResolvedValue({
+      status: 'ok',
+      changed: false,
+      characterId: CHARACTER_ID,
+      conditions: ['paralisado', 'envenenado'],
+      version: 4,
+    });
+    try {
+      master.send(frame);
+      await master.waitFor(1);
+      expect(master.frames.shift()).toEqual({
+        type: 'character.conditions-changed',
+        requestId: REQUEST_ID,
+        characterId: CHARACTER_ID,
+        version: 4,
+        conditions: ['paralisado', 'envenenado'],
+      });
+      await Promise.all(clients.map(barrier));
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('echoes requestId and warns on CONFLICT, FORBIDDEN and NOT_FOUND', async () => {
+    const { characters, master, player, clients, frame, logger, barrier } =
+      await buildConditionsRoom();
+    const requestId2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    try {
+      vi.mocked(characters.setConditions).mockResolvedValueOnce({
+        status: 'not-master',
+      });
+      player.send(frame);
+      await player.waitFor(1);
+      expect(player.frames.shift()).toMatchObject({
+        type: 'error',
+        requestId: REQUEST_ID,
+        error: { code: 'FORBIDDEN' },
+      });
+
+      vi.mocked(characters.setConditions).mockResolvedValueOnce({
+        status: 'character-not-found',
+      });
+      master.send({ ...frame, requestId: requestId2 });
+      await master.waitFor(1);
+      expect(master.frames.shift()).toMatchObject({
+        type: 'error',
+        requestId: requestId2,
+        error: { code: 'NOT_FOUND' },
+      });
+
+      vi.mocked(characters.setConditions).mockResolvedValueOnce({
+        status: 'conflict',
+      });
+      master.send(frame);
+      await master.waitFor(1);
+      expect(master.frames.shift()).toMatchObject({
+        type: 'error',
+        requestId: REQUEST_ID,
+        error: { code: 'CONFLICT' },
+      });
+
+      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: 'master.set-conditions',
+          errorClass: 'CONFLICT',
+        }),
+        expect.any(String),
+      );
+      await Promise.all(clients.map(barrier));
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('broadcasts once and returns CONFLICT on two parallel divergent writes', async () => {
+    const { characters, master, player, masterTab2, clients, frame, barrier } =
+      await buildConditionsRoom();
+    const secondRequestId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    let first = true;
+    vi.mocked(characters.setConditions).mockImplementation(async (input) => {
+      if (first) {
+        first = false;
+        return {
+          status: 'ok',
+          changed: true,
+          characterId: input.characterId,
+          conditions: ['paralisado'],
+          version: 4,
+        };
+      }
+      return { status: 'conflict' };
+    });
+    try {
+      master.send({ ...frame, conditions: ['paralisado'] });
+      masterTab2.send({
+        ...frame,
+        requestId: secondRequestId,
+        conditions: ['envenenado'],
+      });
+      await Promise.all([
+        master.waitFor(1),
+        player.waitFor(1),
+        masterTab2.waitFor(2),
+      ]);
+      expect(player.frames.shift()).toEqual({
+        type: 'character.conditions-changed',
+        requestId: REQUEST_ID,
+        characterId: CHARACTER_ID,
+        version: 4,
+        conditions: ['paralisado'],
+      });
+      expect(master.frames.shift()).toMatchObject({
+        type: 'character.conditions-changed',
+        requestId: REQUEST_ID,
+      });
+      expect(masterTab2.frames).toContainEqual(
+        expect.objectContaining({
+          type: 'error',
+          requestId: secondRequestId,
+          error: expect.objectContaining({ code: 'CONFLICT' }),
+        }),
+      );
+      masterTab2.frames.length = 0;
+      await Promise.all(clients.map(barrier));
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('rejects master.set-conditions before joining the session room', async () => {
+    const { url, characters, clients, frame } = await buildConditionsRoom();
+    const outsider = collectFrames(`${url}?token=${MASTER_ID}`);
+    try {
+      outsider.send(frame);
+      await outsider.waitFor(1);
+      expect(outsider.frames[0]).toMatchObject({
+        type: 'error',
+        requestId: REQUEST_ID,
+        error: { code: 'FORBIDDEN' },
+      });
+      expect(characters.setConditions).not.toHaveBeenCalled();
+    } finally {
+      outsider.close();
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('publishes character.conditions-changed to the room when a commit resolves after timeout', async () => {
+    const {
+      characters,
+      master,
+      player,
+      masterTab2,
+      otherRoom,
+      clients,
+      frame,
+      logger,
+      barrier,
+    } = await buildConditionsRoom();
+    const pending = Promise.withResolvers<{
+      status: 'ok';
+      changed: true;
+      characterId: string;
+      conditions: ('paralisado' | 'envenenado')[];
+      version: number;
+    }>();
+    const started = Promise.withResolvers<void>();
+    vi.mocked(characters.setConditions).mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      master.send(frame);
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(6000);
+      vi.useRealTimers();
+
+      await master.waitFor(1);
+      expect(master.frames.shift()).toMatchObject({
+        type: 'error',
+        requestId: REQUEST_ID,
+        error: { code: 'INTERNAL' },
+      });
+
+      pending.resolve({
+        status: 'ok',
+        changed: true,
+        characterId: CHARACTER_ID,
+        conditions: ['paralisado', 'envenenado'],
+        version: 4,
+      });
+
+      const expected = {
+        type: 'character.conditions-changed',
+        requestId: REQUEST_ID,
+        characterId: CHARACTER_ID,
+        version: 4,
+        conditions: ['paralisado', 'envenenado'],
+      };
+      await Promise.all([
+        master.waitFor(1),
+        player.waitFor(1),
+        masterTab2.waitFor(1),
+      ]);
+      expect(master.frames.shift()).toEqual(expected);
+      expect(player.frames.shift()).toEqual(expected);
+      expect(masterTab2.frames.shift()).toEqual(expected);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: 'master.set-conditions',
+          errorClass: 'LateConditionsCommit',
+          sessionId: SESSION_ID,
+          playerId: MASTER_ID,
+        }),
+        expect.any(String),
+      );
+      expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(
+        'envenenado',
+      );
+      await barrier(otherRoom);
+    } finally {
+      vi.useRealTimers();
+      for (const client of clients) client.close();
+    }
   });
 });
 

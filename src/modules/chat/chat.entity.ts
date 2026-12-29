@@ -3,6 +3,7 @@ import type {
   TestDeclaredPayload,
 } from '@modules/session/session.entity.js';
 import type { AttributeKey } from '@shared/rules/attributes.js';
+import type { Condition } from '@shared/rules/conditions.js';
 import type { RollKind } from '@shared/dice/roll.js';
 
 export type ChatAuthorRole = 'master' | 'player';
@@ -122,6 +123,13 @@ export type RealtimeEvent =
   | {
       type: 'character.advanced';
       characterId: string;
+    }
+  | {
+      type: 'character.conditions-changed';
+      requestId: string;
+      characterId: string;
+      version: number;
+      conditions: Condition[];
     }
   | {
       type: 'master.narration';
