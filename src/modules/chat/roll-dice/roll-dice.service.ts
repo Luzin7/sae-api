@@ -1,4 +1,5 @@
-import { rollAttribute, type Rng } from '@shared/dice/roll.js';
+import type { Rng } from '@shared/dice/roll.js';
+import { calculateSkillRoll } from './calculate-skill-roll.js';
 import {
   requireCharacterInGame,
   requireChatMember,
@@ -83,31 +84,17 @@ export class RollDiceService {
       input.skillId,
     );
 
-    const skillBonus = association?.proficiencyBonus ?? 0;
-    const bExp = character.bExp;
-    const attrValue = character.attributes[skill.attribute];
-    const roll = rollAttribute(attrValue, this.rng);
-    const total = roll.result + skillBonus + bExp;
-
-    const rolled: DiceRolledEvent = {
-      playerId: input.playerId,
-      playerName: player.name,
-      characterId: input.characterId,
-      skillId: input.skillId,
-      attribute: skill.attribute,
-      rolls: roll.rolls,
-      result: roll.result,
-      kind: roll.kind,
-      skillBonus,
-      bExp,
-      total,
-    };
+    const rolled: DiceRolledEvent = calculateSkillRoll(
+      { character, skill, association, player },
+      this.rng,
+    );
+    const { total } = rolled;
 
     const payload: DiceRollLogPayload = {
       expression: skill.attribute,
       characterId: input.characterId,
       skillId: input.skillId,
-      results: roll.rolls,
+      results: rolled.rolls,
       total,
     };
     if (this.appliesTest(test, input)) {

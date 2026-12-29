@@ -1,4 +1,17 @@
-import type { RealtimeEvent } from './chat.entity.js';
+import type {
+  PrivateEvent,
+  PublicEvent,
+  RealtimeEvent,
+} from './chat.entity.js';
+import { PrivateBroadcastError } from './chat.errors.js';
+import type { NotifierLogger } from './game-session-notifier/game-session-notifier.service.js';
+
+interface Recipient {
+  room: string;
+  playerId: string;
+  socketId: string;
+  membership?: symbol;
+}
 
 export type ChatSink = (event: RealtimeEvent) => void;
 
@@ -13,8 +26,14 @@ interface Connection {
  * and publishing services — never a module-level socket map.
  */
 export class InMemoryMessageBus {
-  private readonly rooms = new Map<string, Set<string>>();
+  private readonly rooms = new Map<
+    string,
+    { gameId?: string; members: Map<string, symbol> }
+  >();
+
   private readonly connections = new Map<string, Connection>();
+
+  constructor(private readonly logger?: NotifierLogger) {}
 
   register(socketId: string, playerId: string, sink: ChatSink): void {
     this.connections.set(socketId, { playerId, sink });
@@ -22,35 +41,109 @@ export class InMemoryMessageBus {
 
   unregister(socketId: string): void {
     this.connections.delete(socketId);
-    for (const members of this.rooms.values()) members.delete(socketId);
+    for (const room of this.rooms.keys()) this.leave(room, socketId);
   }
 
-  join(room: string, socketId: string): void {
-    const members = this.rooms.get(room) ?? new Set<string>();
-    members.add(socketId);
-    this.rooms.set(room, members);
+  join(room: string, socketId: string, gameId?: string): void {
+    const entry = this.rooms.get(room) ?? {
+      gameId,
+      members: new Map<string, symbol>(),
+    };
+    if (gameId && !entry.gameId) entry.gameId = gameId;
+    if (!entry.members.has(socketId))
+      entry.members.set(socketId, Symbol('room membership'));
+    this.rooms.set(room, entry);
   }
 
   leave(room: string, socketId: string): void {
-    this.rooms.get(room)?.delete(socketId);
+    const entry = this.rooms.get(room);
+    if (!entry) return;
+    entry.members.delete(socketId);
+    if (!entry.members.size) this.rooms.delete(room);
   }
 
+  revokePlayer(gameId: string, playerId: string) {
+    for (const [room, entry] of this.rooms) {
+      if (entry.gameId !== gameId) continue;
+      for (const socketId of entry.members.keys()) {
+        if (this.connections.get(socketId)?.playerId === playerId)
+          this.leave(room, socketId);
+      }
+    }
+  }
+
+  membership(room: string, socketId: string) {
+    return this.rooms.get(room)?.members.get(socketId);
+  }
+
+  private recipient({
+    room,
+    socketId,
+    playerId,
+    membership,
+  }: Recipient): Connection | undefined {
+    const current = this.membership(room, socketId);
+    if (!current || (membership && current !== membership)) return undefined;
+    const connection = this.connections.get(socketId);
+    return connection?.playerId === playerId ? connection : undefined;
+  }
+
+  hasRecipient(target: Recipient): boolean {
+    return this.recipient(target) !== undefined;
+  }
+
+  publishToPlayer(input: Recipient & { event: PrivateEvent }): boolean {
+    const { event, playerId } = input;
+    if (
+      event.type !== 'dice.rolled.private' ||
+      event.roll.playerId !== playerId
+    )
+      return false;
+    const connection = this.recipient(input);
+    if (!connection) return false;
+
+    return this.deliver(connection, event);
+  }
+
+  publish(room: string, event: PublicEvent): void;
   publish(room: string, event: RealtimeEvent): void {
-    const members = this.rooms.get(room);
+    if (event.type === 'dice.rolled.private') throw new PrivateBroadcastError();
+    const members = this.rooms.get(room)?.members;
     if (!members) return;
 
-    for (const socketId of members) {
+    for (const socketId of members.keys()) {
       const connection = this.connections.get(socketId);
-      if (connection) connection.sink(event);
+      if (connection) this.deliver(connection, event);
+    }
+  }
+
+  private deliver(connection: Connection, event: RealtimeEvent): boolean {
+    try {
+      connection.sink(event);
+      return true;
+    } catch {
+      this.logger?.error(
+        {
+          step:
+            event.type === 'dice.rolled.private'
+              ? 'publishToPlayer'
+              : 'publish',
+          type: event.type,
+          errorClass: 'SinkError',
+          playerId: connection.playerId,
+        },
+        'websocket delivery failed',
+      );
+      return false;
     }
   }
 
   presence(room: string): string[] {
-    const members = this.rooms.get(room);
+    const members = this.rooms.get(room)?.members;
     if (!members) return [];
 
     const players = new Set<string>();
-    for (const socketId of members) {
+    for (const socketId of members.keys()) {
       const connection = this.connections.get(socketId);
       if (connection) players.add(connection.playerId);
     }

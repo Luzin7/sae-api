@@ -9,7 +9,7 @@ import type { GameRepository } from './game.repository.js';
  * lives in the shared guard; this only binds the game error vocabulary.
  */
 export async function requireMembership(
-  repository: GameRepository,
+  repository: Pick<GameRepository, 'findById' | 'isMember'>,
   gameId: string,
   playerId: string,
 ): Promise<Game> {

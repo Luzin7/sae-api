@@ -1,3 +1,7 @@
+import type {
+  PrivateRollReader,
+  PrivateRollSnapshot,
+} from '@shared/session/private-roll.contract.js';
 import type { Rng } from '@shared/dice/roll.js';
 import { pickUniqueValue } from '@shared/dice/initiative.js';
 import { systemRng } from '@shared/dice/random.js';
@@ -34,6 +38,60 @@ import type {
   CombatStatePayload,
   CombatantPayload,
 } from '@modules/session/session.entity.js';
+
+export function makePrivateReader(snapshot: PrivateRollSnapshot) {
+  const read = vi.fn<PrivateRollReader['read']>().mockResolvedValue(snapshot);
+  return { read };
+}
+
+export function makePrivateSnapshot(
+  overrides: Partial<PrivateRollSnapshot> = {},
+): PrivateRollSnapshot {
+  return {
+    sessionId: 'session',
+    gameId: 'game',
+    masterId: 'master',
+    memberId: 'p1',
+    playerName: 'Ana',
+    character: {
+      id: 'hero',
+      playerId: 'p1',
+      gameId: 'game',
+      bExp: 3,
+      attributes: {
+        perception: -2,
+        cognition: 1,
+        psyche: 1,
+        motricity: 1,
+        instinct: 1,
+        constitution: 1,
+      },
+    },
+    attribute: 'perception',
+    proficiencyBonus: null,
+    ...overrides,
+  };
+}
+
+export function makePrivateEvent() {
+  return {
+    type: 'dice.rolled.private' as const,
+    requestId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+    roll: {
+      playerId: '55555555-5555-4555-8555-555555555555',
+      playerName: 'Ana',
+      characterId: '44444444-4444-4444-8444-444444444444',
+      skillId: '99999999-9999-4999-8999-999999999999',
+      attribute: 'perception' as const,
+      rolls: [18, 4],
+      result: 4,
+      kind: 'worst' as const,
+      skillBonus: 2,
+      bExp: 1,
+      total: 7,
+    },
+  };
+}
 
 export function makeChatMessages(): ChatMessageRepository {
   return {

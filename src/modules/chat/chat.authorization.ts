@@ -19,7 +19,7 @@ import type {
 import { requireGameParticipant } from '@shared/game-access/require-game-participant.js';
 
 export async function requireChatSession(
-  messages: ChatMessageRepository,
+  messages: Pick<ChatMessageRepository, 'findSession'>,
   sessionId: string,
 ): Promise<ChatSessionRef> {
   const session = await messages.findSession(sessionId);

@@ -2,6 +2,7 @@ import type {
   CombatStatePayload,
   TestDeclaredPayload,
 } from '@modules/session/session.entity.js';
+import type { AttributeKey } from '@shared/rules/attributes.js';
 import type { RollKind } from '@shared/dice/roll.js';
 
 export type ChatAuthorRole = 'master' | 'player';
@@ -61,18 +62,21 @@ export interface InitiativeEntry {
   value: number;
 }
 
-export interface DiceRolledEvent {
+export interface PrivateRoll {
   playerId: string;
   playerName: string;
   characterId: string;
   skillId: string;
-  attribute: string;
+  attribute: AttributeKey;
   rolls: number[];
   result: number;
   kind: RollKind;
   skillBonus: number;
   bExp: number;
   total: number;
+}
+
+export interface DiceRolledEvent extends PrivateRoll {
   testId?: string;
   cd?: number;
   success?: boolean;
@@ -96,6 +100,7 @@ export type RealtimeEvent =
   | { type: 'session.player-left'; player: PlayerPresence }
   | { type: 'chat.message'; message: ChatMessage }
   | { type: 'dice.rolled'; roll: DiceRolledEvent }
+  | { type: 'dice.rolled.private'; requestId: string; roll: PrivateRoll }
   | {
       type: 'character.hp-changed';
       characterId: string;
@@ -149,6 +154,12 @@ export type RealtimeEvent =
       kind: RollKind;
       damage: number;
     };
+
+export type PrivateEvent = Extract<
+  RealtimeEvent,
+  { type: 'dice.rolled.private' }
+>;
+export type PublicEvent = Exclude<RealtimeEvent, PrivateEvent>;
 
 export const INACTIVE_COMBAT_STATE: CombatStatePayload = {
   active: false,
