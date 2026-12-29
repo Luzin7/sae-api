@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const end = vi.fn().mockResolvedValue(undefined);
-const postgresMock = vi.fn(() => ({ end }));
+const postgresMock = vi.fn<
+  (url: string, options: Record<string, unknown>) => { end: typeof end }
+>(() => ({ end }));
 const drizzleMock = vi.fn(() => ({}));
 const migrateMock = vi.fn().mockResolvedValue(undefined);
 
@@ -16,7 +18,7 @@ describe('migrate', () => {
     vi.clearAllMocks();
   });
 
-  it('configures connect, lock, and statement timeouts on the client', async () => {
+  it('configures single connection and connect timeout without startup params', async () => {
     const previousUrl = process.env.DATABASE_URL;
     process.env.DATABASE_URL = 'postgres://example.test/sae';
     vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -31,11 +33,8 @@ describe('migrate', () => {
     expect(postgresMock).toHaveBeenCalledWith('postgres://example.test/sae', {
       max: 1,
       connect_timeout: 5,
-      connection: {
-        lock_timeout: 5000,
-        statement_timeout: 60000,
-      },
     });
+    expect(postgresMock.mock.calls[0]?.[1]).not.toHaveProperty('connection');
     expect(migrateMock).toHaveBeenCalledWith(
       {},
       { migrationsFolder: 'src/infra/db/migrations' },

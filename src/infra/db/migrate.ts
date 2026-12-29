@@ -6,10 +6,6 @@ import postgres from 'postgres';
 const client = postgres(process.env.DATABASE_URL ?? '', {
   max: 1,
   connect_timeout: 5,
-  connection: {
-    lock_timeout: 5000,
-    statement_timeout: 60000,
-  },
 });
 const db = drizzle(client);
 
