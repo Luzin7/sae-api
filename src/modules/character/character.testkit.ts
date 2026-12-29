@@ -47,6 +47,7 @@ export function makeCharacter(overrides: Partial<Character> = {}): Character {
     profession: null,
     motivation: null,
     afflictions: [],
+    conditions: [],
     socialClass: 'plebeu',
     vaalaques: 0,
     bonds: [],
