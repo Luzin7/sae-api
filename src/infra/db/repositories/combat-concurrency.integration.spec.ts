@@ -5,6 +5,7 @@ import { createSeed, type SeededTable } from '@test/integration-db.js';
 import { db } from '@infra/db/index.js';
 import { combatant, combatState, sessionLog } from '@infra/db/schema.js';
 import { InMemoryMessageBus } from '@modules/chat/chat.bus.js';
+import { chatRoom, type RealtimeEvent } from '@modules/chat/chat.entity.js';
 import { AddMonsterService } from '@modules/chat/add-monster/add-monster.service.js';
 import { NextTurnService } from '@modules/chat/next-turn/next-turn.service.js';
 import { StartCombatService } from '@modules/chat/start-combat/start-combat.service.js';
@@ -174,17 +175,35 @@ describe.skipIf(!integrationEnabled)('combat concurrency (real DB)', () => {
       expect(await logCount(sessionId)).toBe(logsBefore + 1);
     });
 
-    it('concurrent calls advance exactly once', async () => {
+    it('five concurrent calls advance and announce exactly once', async () => {
       const sessionId = await freshSession();
-      await startWithRolledCharacters(sessionId, 3);
+      const [, current] = await startWithRolledCharacters(sessionId, 3);
       const logsBefore = await logCount(sessionId);
+      const events: RealtimeEvent[] = [];
+      bus.register('observer', table.member.id, (event) => events.push(event));
+      bus.join(chatRoom(sessionId), 'observer');
 
-      await Promise.all(Array.from({ length: 5 }, () => advance(sessionId)));
+      try {
+        await Promise.all(Array.from({ length: 5 }, () => advance(sessionId)));
+      } finally {
+        bus.unregister('observer');
+      }
 
       const state = await stateRow(sessionId);
       expect(state?.turnIndex).toBe(1);
       expect(state?.round).toBe(1);
       expect(await logCount(sessionId)).toBe(logsBefore + 1);
+      expect(
+        events.filter((event) => event.type === 'session.combat'),
+      ).toHaveLength(5);
+      expect(events).toHaveLength(6);
+      expect(events.filter((event) => event.type === 'session.turn')).toEqual([
+        {
+          type: 'session.turn',
+          characterId: current.id,
+          name: current.nickname,
+        },
+      ]);
     });
   });
 

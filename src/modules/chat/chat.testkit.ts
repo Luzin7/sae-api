@@ -505,7 +505,13 @@ export function makeInMemoryCombat(
       const stale =
         current.turnIndex !== input.expectedTurnIndex ||
         current.round !== input.expectedRound;
-      if (stale) return { state: payload(input.sessionId)!, recovered: [] };
+      if (stale) {
+        return {
+          state: payload(input.sessionId)!,
+          recovered: [],
+          advanced: false,
+        };
+      }
 
       const wrapping = current.turnIndex + 1 >= rows.length;
       state.set(input.sessionId, {
@@ -534,7 +540,7 @@ export function makeInMemoryCombat(
       const next = payload(input.sessionId)!;
       await writeLog(input.sessionId, input.playerId, next);
 
-      return { state: next, recovered: [] };
+      return { state: next, recovered: [], advanced: true };
     },
 
     async changeInstanceEffort(input: ChangeInstanceEffortInput) {

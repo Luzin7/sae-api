@@ -40,6 +40,7 @@ export interface CharacterEffortRecovery {
 export interface AdvanceTurnResult {
   state: CombatStatePayload;
   recovered: CharacterEffortRecovery[];
+  advanced: boolean;
 }
 
 export interface ChangeInstanceEffortInput {

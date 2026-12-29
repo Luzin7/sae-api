@@ -131,6 +131,7 @@ export type RealtimeEvent =
       at: string;
     }
   | { type: 'session.combat'; state: CombatStatePayload }
+  | { type: 'session.turn'; characterId: string; name: string }
   | { type: 'session.test-declared'; test: TestDeclaredPayload }
   | { type: 'session.test-closed'; testId: string }
   | {

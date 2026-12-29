@@ -5,6 +5,7 @@ import authPlugin from '../../plugins/auth.plugin.js';
 import sessionRoutes from '@modules/session/session.routes.js';
 import type { SessionRepository } from '@modules/session/session.repository.js';
 import {
+  CombatantPayloadSchema,
   parseSessionEventPayload,
   type SessionLog,
 } from '@modules/session/session.entity.js';
@@ -805,6 +806,49 @@ describe('chatGateway session state', () => {
       round: 1,
       entries: [],
     });
+  });
+
+  it('broadcasts the combat state then the flat turn notice to both clients', async () => {
+    const { url, combat } = await buildJoinedApp();
+    const entry = CombatantPayloadSchema.parse({
+      combatantId: 'c-1',
+      kind: 'character',
+      refId: CHARACTER_ID,
+      name: 'Bia',
+      initiativeValue: 14,
+      hasRolled: true,
+    });
+    const state = { active: true, turnIndex: 0, round: 2, entries: [entry] };
+    vi.mocked(combat.advanceTurn).mockResolvedValue({
+      state,
+      advanced: true,
+      recovered: [],
+    });
+    const master = collectFrames(`${url}?token=master-1`);
+    const player = collectFrames(`${url}?token=p1`);
+    try {
+      master.send({ type: 'session.join', sessionId: SESSION_ID });
+      player.send({ type: 'session.join', sessionId: SESSION_ID });
+      await Promise.all([master.waitFor(3), player.waitFor(3)]);
+
+      master.send({
+        type: 'master.next-turn',
+        sessionId: SESSION_ID,
+        expectedTurnIndex: 0,
+        expectedRound: 1,
+      });
+      const expected = [
+        { type: 'session.combat', ...state },
+        { type: 'session.turn', characterId: CHARACTER_ID, name: 'Bia' },
+      ];
+      await vi.waitFor(() => {
+        expect(master.frames.slice(3)).toEqual(expected);
+        expect(player.frames.slice(3)).toEqual(expected);
+      });
+    } finally {
+      master.close();
+      player.close();
+    }
   });
 
   it('dispatches master.close-test and broadcasts session.test-closed', async () => {

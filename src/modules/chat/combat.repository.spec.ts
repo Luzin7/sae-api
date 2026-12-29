@@ -395,6 +395,42 @@ function fakeCombatDatabase(options: FakeCombatDatabaseOptions = {}) {
 }
 
 describe('combatRepository (database)', () => {
+  it('distinguishes a new round from a stale round without any recovery', async () => {
+    const fake = fakeCombatDatabase({
+      combatants: [
+        {
+          ...MONSTER_SEED,
+          id: 'c-1',
+          sessionId: 's-1',
+          initiativeValue: 12,
+          hasRolled: true,
+        },
+      ],
+    });
+    const combat = combatRepository(fake.database);
+    const input = {
+      sessionId: 's-1',
+      playerId: PLAYER_ID,
+      expectedTurnIndex: 0,
+      expectedRound: 1,
+    };
+
+    const first = await combat.advanceTurn(input);
+    const repeated = await combat.advanceTurn(input);
+
+    expect(first).toMatchObject({
+      state: { turnIndex: 0, round: 2 },
+      recovered: [],
+      advanced: true,
+    });
+    expect(repeated).toEqual({
+      state: first.state,
+      recovered: [],
+      advanced: false,
+    });
+    expect(fake.logs).toHaveLength(1);
+  });
+
   it('addCombatant returns the freshly read state when the insert conflicts', async () => {
     const fake = fakeCombatDatabase({ holdCombatantReads: 2 });
     const combat = combatRepository(fake.database);
