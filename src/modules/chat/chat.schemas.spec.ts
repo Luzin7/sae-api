@@ -1,5 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import { ChatMessageWireSchema, InboundFrameSchema } from './chat.schemas.js';
+import {
+  ChatMessageWireSchema,
+  InboundFrameSchema,
+  OutboundEventSchema,
+} from './chat.schemas.js';
+import { makePrivateEvent } from './chat.testkit.js';
+
+describe('private dice frames', () => {
+  const { type, requestId, roll } = makePrivateEvent();
+  const command = {
+    type: 'dice.roll.private',
+    requestId,
+    sessionId: '11111111-1111-4111-8111-111111111111',
+    characterId: roll.characterId,
+    skillId: roll.skillId,
+  };
+  const response = { type, requestId, ...roll };
+  it('validates the command, result and correlated error', () => {
+    expect(InboundFrameSchema.parse(command)).toEqual(command);
+    expect(OutboundEventSchema.parse(response)).toEqual(response);
+    const error = {
+      type: 'error',
+      requestId,
+      error: { code: 'FORBIDDEN', message: 'Acesso negado.' },
+    };
+    expect(OutboundEventSchema.parse(error)).toEqual(error);
+  });
+
+  it.each([
+    { testId: requestId },
+    { playerId: roll.playerId },
+    { skillBonus: 10 },
+    { requestId: undefined },
+    { requestId: requestId.replace('-4', '-1') },
+    { requestId: 'aaaaaaaa-aaaa-4aaa-7aaa-aaaaaaaaaaaa' },
+  ])('rejects invalid command %o', (fields) => {
+    expect(
+      InboundFrameSchema.safeParse({ ...command, ...fields }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    { testId: requestId },
+    { declaredSkillId: requestId },
+    { grade: 1 },
+    { cd: 6 },
+    { success: true },
+    { rolls: [] },
+    { rolls: [21] },
+    { result: 0 },
+    { attribute: 'other' },
+    { requestId: 'invalid' },
+    { sessionId: requestId },
+  ])('rejects invalid result %o', (fields) => {
+    expect(
+      OutboundEventSchema.safeParse({ ...response, ...fields }).success,
+    ).toBe(false);
+  });
+});
 
 describe('InboundFrameSchema master.next-turn', () => {
   const SESSION_ID = '11111111-1111-4111-8111-111111111111';

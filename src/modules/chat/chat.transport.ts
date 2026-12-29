@@ -1,5 +1,6 @@
 import type { RawData, WebSocket } from 'ws';
 import { ZodError } from 'zod';
+import type { NotifierLogger } from './game-session-notifier/game-session-notifier.service.js';
 import { DomainError } from '@shared/errors/domain-error.js';
 import type { ChatMessage, RealtimeEvent } from './chat.entity.js';
 import {
@@ -32,42 +33,104 @@ export function rawByteLength(data: RawData): number {
   return data.reduce((total, chunk) => total + chunk.byteLength, 0);
 }
 
-export function sendEvent(socket: WebSocket, event: OutboundEvent): void {
-  const result = OutboundEventSchema.safeParse(event);
-  if (!result.success) return;
+interface DeliveryContext {
+  logger: NotifierLogger;
+  playerId: string;
+}
 
-  socket.send(JSON.stringify(result.data));
+export function sendEvent(
+  socket: WebSocket,
+  event: OutboundEvent,
+  context?: DeliveryContext,
+): void {
+  function report(step: string, errorClass: string) {
+    context?.logger.error(
+      { step, errorClass, type: event.type, playerId: context.playerId },
+      'websocket delivery failed',
+    );
+  }
+
+  const result = OutboundEventSchema.safeParse(event);
+  if (!result.success) {
+    report('serialize', 'ValidationError');
+    if (event.type === 'dice.rolled.private') {
+      sendError(
+        socket,
+        {
+          code: 'INTERNAL',
+          message: 'Erro interno do servidor.',
+          requestId: event.requestId,
+        },
+        context,
+      );
+    }
+    return;
+  }
+
+  try {
+    socket.send(JSON.stringify(result.data), (error) => {
+      if (error) report('send', 'SocketError');
+    });
+  } catch {
+    report('send', 'SocketError');
+  }
+}
+
+interface FrameError {
+  code: string;
+  message: string;
+  requestId?: string;
 }
 
 export function sendError(
   socket: WebSocket,
-  code: string,
-  message: string,
+  { code, message, requestId }: FrameError,
+  context?: DeliveryContext,
 ): void {
-  sendEvent(socket, { type: 'error', error: { code, message } });
+  sendEvent(
+    socket,
+    { type: 'error', requestId, error: { code, message } },
+    context,
+  );
 }
 
 export function sendDomainError(
   socket: WebSocket,
   error: unknown,
-  onUnexpected: (error: unknown) => void,
+  context: DeliveryContext & { requestId?: string },
 ): void {
   if (error instanceof DomainError) {
-    sendError(socket, error.code, error.message);
+    const { code, message } = error;
+    const requestId = code === 'VALIDATION' ? undefined : context.requestId;
+    sendError(socket, { code, message, requestId }, context);
     return;
   }
 
-  if (error instanceof ZodError) {
-    sendError(socket, 'VALIDATION', 'Dados inválidos.');
+  if (error instanceof ZodError && !context.requestId) {
+    sendError(
+      socket,
+      { code: 'VALIDATION', message: 'Dados inválidos.' },
+      context,
+    );
     return;
   }
 
-  onUnexpected(error);
-  sendError(socket, 'INTERNAL', 'Erro interno do servidor.');
+  sendError(
+    socket,
+    {
+      code: 'INTERNAL',
+      message: 'Erro interno do servidor.',
+      requestId: context.requestId,
+    },
+    context,
+  );
 }
 
-export function sinkFor(socket: WebSocket): (event: RealtimeEvent) => void {
-  return (event) => sendEvent(socket, toOutbound(event));
+export function sinkFor(
+  socket: WebSocket,
+  context?: DeliveryContext,
+): (event: RealtimeEvent) => void {
+  return (event) => sendEvent(socket, toOutbound(event), context);
 }
 
 function parseJson(text: string): unknown {
@@ -100,6 +163,10 @@ function toWireMessage(message: ChatMessage): ChatMessageWire {
 function toOutbound(event: RealtimeEvent): OutboundEvent {
   if (event.type === 'chat.message') {
     return { type: 'chat.message', message: toWireMessage(event.message) };
+  }
+
+  if (event.type === 'dice.rolled.private') {
+    return { ...event.roll, type: event.type, requestId: event.requestId };
   }
 
   if (event.type === 'dice.rolled') {

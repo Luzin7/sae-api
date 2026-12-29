@@ -8,6 +8,14 @@ import {
   NotFoundError,
 } from '@shared/errors/http-errors.js';
 
+export class PrivateBroadcastError extends ForbiddenError {
+  constructor() {
+    super('Rolagem privada não pode ser enviada à sala.');
+  }
+}
+
+export class PrivateRollTimeoutError extends Error {}
+
 export class ChatSessionNotFoundError extends NotFoundError {
   constructor() {
     super('Sessão não encontrada.');

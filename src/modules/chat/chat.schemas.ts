@@ -7,6 +7,12 @@ export const MAX_CHAT_BODY_LENGTH = 2000;
 export const CHAT_HISTORY_LIMIT = 50;
 
 const UuidSchema = z.string().uuid();
+const RequestId = z
+  .string()
+  .regex(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  );
+const Face = z.number().int().min(1).max(20);
 const NonNegativeIntSchema = z.number().int().min(0);
 const AttributeSchema = z.enum([
   'cognition',
@@ -16,6 +22,40 @@ const AttributeSchema = z.enum([
   'motricity',
   'perception',
 ]);
+
+const RollPrivate = z
+  .object({
+    type: z.literal('dice.roll.private'),
+    sessionId: UuidSchema,
+    requestId: RequestId,
+    characterId: UuidSchema,
+    skillId: UuidSchema,
+  })
+  .strict();
+
+const RolledPrivate = z
+  .object({
+    type: z.literal('dice.rolled.private'),
+    requestId: RequestId,
+    playerId: UuidSchema,
+    playerName: z.string(),
+    characterId: UuidSchema,
+    skillId: UuidSchema,
+    attribute: AttributeSchema,
+    rolls: z.array(Face).min(1),
+    result: Face,
+    kind: z.enum(['best', 'worst', 'single']),
+    skillBonus: z.number().int(),
+    bExp: z.number().int(),
+    total: z.number().int(),
+  })
+  .strict();
+
+const ErrorFrame = z.object({
+  type: z.literal('error'),
+  requestId: RequestId.optional(),
+  error: z.object({ code: z.string(), message: z.string() }),
+});
 
 const PlayerSummaryWireSchema = z.object({
   playerId: z.string(),
@@ -72,6 +112,7 @@ export const InboundFrameSchema = z.discriminatedUnion('type', [
     sessionId: UuidSchema,
     body: z.string().min(1).max(MAX_CHAT_BODY_LENGTH),
   }),
+  RollPrivate,
   z.object({
     type: z.literal('dice.roll'),
     sessionId: UuidSchema,
@@ -210,6 +251,7 @@ export const OutboundEventSchema = z.union([
     type: z.literal('chat.history'),
     messages: z.array(ChatMessageWireSchema),
   }),
+  RolledPrivate,
   z.object({
     type: z.literal('dice.rolled'),
     playerId: z.string(),
@@ -295,10 +337,7 @@ export const OutboundEventSchema = z.union([
     damage: z.number().int(),
   }),
   z.object({ type: z.literal('pong') }),
-  z.object({
-    type: z.literal('error'),
-    error: z.object({ code: z.string(), message: z.string() }),
-  }),
+  ErrorFrame,
 ]);
 
 export type OutboundEvent = z.infer<typeof OutboundEventSchema>;

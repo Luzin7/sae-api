@@ -1,10 +1,25 @@
+import { LeaveGameService } from '@modules/game/leave-game/leave-game.service.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import authPlugin from '../../plugins/auth.plugin.js';
+import sessionRoutes from '@modules/session/session.routes.js';
+import type { SessionRepository } from '@modules/session/session.repository.js';
+import {
+  parseSessionEventPayload,
+  type SessionLog,
+} from '@modules/session/session.entity.js';
+import { EndSessionService } from '@modules/session/end-session/end-session.service.js';
+import { GetActiveService } from '@modules/session/get-active/get-active.service.js';
+import { ListLogsService } from '@modules/session/list-logs/list-logs.service.js';
+import { StartSessionService } from '@modules/session/start-session/start-session.service.js';
 import websocketPlugin from '../../plugins/websocket.plugin.js';
+import { ChatForbiddenError } from './chat.errors.js';
 import { InMemoryMessageBus } from './chat.bus.js';
 import chatGateway, { type ChatServices } from './chat.gateway.js';
 import {
   fixedRng,
+  makePrivateReader,
+  makePrivateSnapshot,
   makeCharacterAccess,
   makeChatMessages,
   makeCombat,
@@ -27,6 +42,7 @@ import { MasterBroadcastService } from './master-broadcast/master-broadcast.serv
 import { MonsterAttackService } from './monster-attack/monster-attack.service.js';
 import { NextTurnService } from './next-turn/next-turn.service.js';
 import { RollDiceService } from './roll-dice/roll-dice.service.js';
+import { RollPrivateDiceService } from './roll-private-dice/roll-private-dice.service.js';
 import { RollInitiativeService } from './roll-initiative/roll-initiative.service.js';
 import { RollMonsterTestService } from './roll-monster-test/roll-monster-test.service.js';
 import { SendMessageService } from './send-message/send-message.service.js';
@@ -37,11 +53,57 @@ const TEST_ID = '22222222-2222-4222-8222-222222222222';
 const MONSTER_ID = '33333333-3333-4333-8333-333333333333';
 const CHARACTER_ID = '44444444-4444-4444-8444-444444444444';
 
+const PLAYER_ID = '55555555-5555-4555-8555-555555555555';
+const OTHER_PLAYER = '66666666-6666-4666-8666-666666666666';
+const MASTER_ID = '77777777-7777-4777-8777-777777777777';
+const OTHER_SESSION = '88888888-8888-4888-8888-888888888888';
+const SKILL_ID = '99999999-9999-4999-8999-999999999999';
+const REQUEST_ID = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+const GAME_ID = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+
+const whisper = {
+  type: 'dice.roll.private',
+  requestId: REQUEST_ID,
+  sessionId: SESSION_ID,
+  characterId: CHARACTER_ID,
+  skillId: SKILL_ID,
+};
+
+const whisperSnapshot = makePrivateSnapshot({
+  sessionId: SESSION_ID,
+  gameId: GAME_ID,
+  masterId: MASTER_ID,
+  memberId: PLAYER_ID,
+  character: {
+    id: CHARACTER_ID,
+    gameId: GAME_ID,
+    playerId: PLAYER_ID,
+    bExp: 2,
+    attributes: {
+      cognition: 1,
+      psyche: 1,
+      instinct: 1,
+      constitution: 1,
+      motricity: 1,
+      perception: 1,
+    },
+  },
+  proficiencyBonus: 4,
+});
+
 function buildServices(bus: InMemoryMessageBus) {
   const messages = makeChatMessages();
+  const reader = makePrivateReader(whisperSnapshot);
   const access = makeGameAccess();
   const characters = makeCharacterAccess();
-  const players = makePlayerDirectory({ p1: 'Ana', 'master-1': 'Mestre' });
+  const players = makePlayerDirectory({
+    p1: 'Ana',
+    p2: 'Bia',
+    'master-1': 'Mestre',
+    [PLAYER_ID]: 'Ana',
+    [OTHER_PLAYER]: 'Bia',
+    [MASTER_ID]: 'Mestre',
+  });
   const combatants = makeCombatants();
   const combat = makeCombat();
   const clock = () => new Date('2024-01-01T00:00:00.000Z');
@@ -49,6 +111,7 @@ function buildServices(bus: InMemoryMessageBus) {
   const services = {
     connect: new ConnectService(messages, access, players, bus, combat),
     sendMessage: new SendMessageService(messages, access, bus),
+    rollPrivateDice: new RollPrivateDiceService(reader, fixedRng(10)),
     rollDice: new RollDiceService(
       messages,
       access,
@@ -125,11 +188,21 @@ function buildServices(bus: InMemoryMessageBus) {
     ),
   };
 
-  return { services, messages, access, combatants, combat, characters };
+  return {
+    services,
+    messages,
+    reader,
+    access,
+    combatants,
+    combat,
+    characters,
+  };
 }
 
-async function buildTestApp(): Promise<FastifyInstance> {
-  const app = Fastify();
+async function buildTestApp(logs: string[] = []): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: { stream: { write: (line) => logs.push(line) } },
+  });
   await app.register(websocketPlugin);
 
   const bus = new InMemoryMessageBus();
@@ -138,7 +211,7 @@ async function buildTestApp(): Promise<FastifyInstance> {
     services: buildServices(bus).services,
     bus,
     verifyWsToken: () => null,
-    logger: { error: vi.fn() },
+    logger: { error: vi.fn(), warn: vi.fn() },
   });
 
   return app;
@@ -177,11 +250,13 @@ describe('chatGateway handshake', () => {
   });
 
   it('closes with 4401 when the token is invalid', async () => {
-    const app = await buildTestApp();
+    const logs: string[] = [];
+    const app = await buildTestApp(logs);
     apps.push(app);
     const port = await listen(app);
 
     const code = await openAndClose(`ws://127.0.0.1:${port}/ws?token=invalid`);
+    expect(logs.join('')).not.toContain('token=invalid');
 
     expect(code).toBe(4401);
   });
@@ -241,12 +316,66 @@ describe('chatGateway session state', () => {
     await Promise.all(apps.splice(0).map((app) => app.close()));
   });
 
-  async function buildJoinedApp(logger = { error: vi.fn() }) {
+  async function registerLogs(
+    app: FastifyInstance,
+    { messages, access }: ReturnType<typeof buildServices>,
+  ) {
+    const logs: SessionLog[] = [];
+    vi.mocked(messages.appendLog).mockImplementation(async (entry) => {
+      logs.push({
+        ...entry,
+        payload: parseSessionEventPayload(entry.eventType, entry.payload),
+        id: String(logs.length),
+        createdAt: new Date(),
+      });
+    });
+    const sessions: SessionRepository = {
+      create: vi.fn(),
+      end: vi.fn(),
+      appendLog: vi.fn(),
+      findActiveByGame: vi.fn(),
+      findById: async (id) => ({
+        id,
+        gameId: GAME_ID,
+        isActive: true,
+        startedAt: new Date(),
+        endedAt: null,
+      }),
+      listLogs: async (id) => logs.filter((log) => log.sessionId === id),
+    };
+    vi.stubEnv('JWT_SECRET', 'test-secret-key-for-tests-only');
+    await app.register(authPlugin);
+    vi.unstubAllEnvs();
+    await app.register(sessionRoutes, {
+      prefix: '/games',
+      services: {
+        listLogs: new ListLogsService(sessions, access),
+        startSession: new StartSessionService(sessions, access),
+        endSession: new EndSessionService(sessions, access),
+        getActive: new GetActiveService(sessions, access),
+      },
+    });
+  }
+
+  async function readLogs(app: FastifyInstance) {
+    const token = app.jwt.sign({ sub: PLAYER_ID, name: 'Ana' });
+    const response = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs`,
+      headers: { cookie: `token=${token}` },
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ logs: SessionLog[] }>().logs;
+  }
+
+  async function buildJoinedApp(withLogs = false) {
+    const logger = { error: vi.fn(), warn: vi.fn() };
     const app = Fastify();
     await app.register(websocketPlugin);
     const bus = new InMemoryMessageBus();
     const built = buildServices(bus);
     apps.push(app);
+    if (withLogs) await registerLogs(app, built);
     await app.register(chatGateway, {
       services: built.services,
       bus,
@@ -269,8 +398,359 @@ describe('chatGateway session state', () => {
     vi.mocked(built.combat.findState).mockResolvedValue(null);
     const port = await listen(app);
 
-    return { ...built, url: `ws://127.0.0.1:${port}/ws` };
+    return { ...built, bus, app, logger, url: `ws://127.0.0.1:${port}/ws` };
   }
+
+  async function join(url: string, token: string, sessionId = SESSION_ID) {
+    const client = collectFrames(`${url}?token=${token}`);
+    client.send({ type: 'session.join', sessionId });
+    await client.waitFor(3);
+    expect(client.frames.map((f) => f.type)).toEqual([
+      'chat.history',
+      'session.test-snapshot',
+      'session.combat',
+    ]);
+    return client;
+  }
+
+  async function barrier(client: ReturnType<typeof collectFrames>) {
+    client.send({ type: 'ping' });
+    await vi.waitFor(() => expect(client.frames.at(-1)?.type).toBe('pong'));
+    expect(client.frames).toEqual([{ type: 'pong' }]);
+    client.frames.length = 0;
+  }
+
+  async function buildWhisperRoom(withLogs = false) {
+    const built = await buildJoinedApp(withLogs);
+    const { url, messages, access, combat } = built;
+    vi.mocked(messages.findSession).mockImplementation(async (id) => ({
+      id,
+      gameId: GAME_ID,
+    }));
+    vi.mocked(access.findById).mockResolvedValue({
+      id: GAME_ID,
+      masterId: MASTER_ID,
+    });
+    vi.mocked(combat.findState).mockResolvedValue({
+      active: true,
+      turnIndex: 0,
+      round: 1,
+      entries: [
+        {
+          combatantId: 'c-1',
+          kind: 'monster',
+          refId: MONSTER_ID,
+          name: 'Goblin',
+          initiativeValue: 7,
+          hasRolled: true,
+          currentHp: 20,
+          maxHp: 20,
+          currentEffort: 10,
+          maxEffort: 10,
+          afflictions: [],
+          cognition: 2,
+          psyche: -2,
+          instinct: 0,
+          constitution: 3,
+          motricity: 1,
+          perception: 0,
+        },
+      ],
+    });
+    const [a, b, master, a2, other] = await Promise.all([
+      join(url, PLAYER_ID),
+      join(url, OTHER_PLAYER),
+      join(url, MASTER_ID),
+      join(url, PLAYER_ID),
+      join(url, PLAYER_ID, OTHER_SESSION),
+    ]);
+    const room = [a, b, master, a2];
+    const clients = [...room, other];
+    master.send({
+      type: 'master.broadcast',
+      sessionId: SESSION_ID,
+      text: 'Controle',
+    });
+    await Promise.all(room.map((client) => client.waitFor(4)));
+    for (const client of room)
+      expect(client.frames[3]?.type).toBe('master.narration');
+    expect(other.frames).toHaveLength(3);
+    for (const client of clients) client.frames.length = 0;
+    vi.clearAllMocks();
+    return { ...built, a, b, master, a2, other, clients };
+  }
+
+  it('isolates a private roll outside the turn to its originating tab', async () => {
+    const { a, clients, messages, combat, app, url } =
+      await buildWhisperRoom(true);
+    const before = await readLogs(app);
+    expect(before.map((log) => log.eventType)).toContain('master_broadcast');
+    try {
+      a.send(whisper);
+      await a.waitFor(1);
+      expect(a.frames).toEqual([
+        {
+          type: 'dice.rolled.private',
+          requestId: REQUEST_ID,
+          playerId: PLAYER_ID,
+          playerName: 'Ana',
+          characterId: CHARACTER_ID,
+          skillId: SKILL_ID,
+          attribute: 'perception',
+          rolls: [10],
+          result: 10,
+          kind: 'best',
+          skillBonus: 4,
+          bExp: 2,
+          total: 16,
+        },
+      ]);
+      a.frames.shift();
+      await Promise.all(clients.map(barrier));
+      expect(messages.appendChat).not.toHaveBeenCalled();
+      expect(messages.appendLog).not.toHaveBeenCalled();
+      expect(combat.findState).not.toHaveBeenCalled();
+      expect(await readLogs(app)).toEqual(before);
+      const reconnect = await join(url, PLAYER_ID);
+      clients.push(reconnect);
+      expect(reconnect.frames.slice(0, 2)).toEqual([
+        { type: 'chat.history', messages: [] },
+        { type: 'session.test-snapshot', test: null },
+      ]);
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('rolls without combat or access to public tests and persistence', async () => {
+    const { a, clients, messages, combat, bus } = await buildWhisperRoom();
+    vi.mocked(combat.findState).mockResolvedValue(null);
+    const publish = vi.spyOn(bus, 'publish');
+    try {
+      a.send(whisper);
+      await a.waitFor(1);
+      expect(a.frames[0]?.type).toBe('dice.rolled.private');
+      expect(messages.findTestById).not.toHaveBeenCalled();
+      expect(messages.findLatestTest).not.toHaveBeenCalled();
+      expect(messages.isTestClosed).not.toHaveBeenCalled();
+      expect(messages.hasRolledTest).not.toHaveBeenCalled();
+      expect(messages.listTestRollers).not.toHaveBeenCalled();
+      expect(combat.findState).not.toHaveBeenCalled();
+      expect(messages.appendChat).not.toHaveBeenCalled();
+      expect(messages.appendLog).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('keeps forged fields, denied rolls and internal errors off other sockets', async () => {
+    const { a, b, master, other, clients, reader, logger } =
+      await buildWhisperRoom();
+    async function denied(client: typeof a, code: string, extra: object = {}) {
+      client.send({ ...whisper, ...extra });
+      await client.waitFor(1);
+      const response = client.frames.shift();
+      expect(response).toEqual({
+        type: 'error',
+        error: { code, message: expect.any(String) },
+        ...(code === 'VALIDATION' ? {} : { requestId: REQUEST_ID }),
+      });
+      await Promise.all(clients.map(barrier));
+    }
+
+    try {
+      await denied(a, 'VALIDATION', { testId: TEST_ID });
+      await denied(a, 'VALIDATION', { playerId: OTHER_PLAYER });
+      await denied(a, 'VALIDATION', { skillBonus: 20 });
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+      expect(logger.error).not.toHaveBeenCalled();
+      await denied(other, 'FORBIDDEN');
+      expect(reader.read).not.toHaveBeenCalled();
+      await denied(master, 'FORBIDDEN');
+      await denied(b, 'FORBIDDEN');
+      reader.read.mockResolvedValueOnce(null);
+      await denied(a, 'NOT_FOUND');
+      expect(logger.warn).toHaveBeenCalledTimes(7);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          errorClass: 'FORBIDDEN',
+          step: whisper.type,
+        }),
+        expect.any(String),
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          errorClass: 'NOT_FOUND',
+          step: whisper.type,
+        }),
+        expect.any(String),
+      );
+      expect(logger.error).not.toHaveBeenCalled();
+      reader.read.mockRejectedValueOnce(new Error(SKILL_ID));
+      await denied(a, 'INTERNAL');
+      expect(logger.error).toHaveBeenCalledTimes(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ errorClass: 'Error', step: whisper.type }),
+        expect.any(String),
+      );
+      expect(JSON.stringify(logger.error.mock.calls)).not.toContain(SKILL_ID);
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('rejects a private roll before joining and never correlates a rate limit', async () => {
+    const { url, messages, logger } = await buildJoinedApp();
+    const client = collectFrames(`${url}?token=${PLAYER_ID}`);
+    try {
+      client.send(whisper);
+      await client.waitFor(1);
+      expect(client.frames[0]).toMatchObject({
+        type: 'error',
+        requestId: REQUEST_ID,
+        error: { code: 'FORBIDDEN' },
+      });
+      for (let i = 0; i < 19; i++) client.send({ type: 'ping' });
+      client.send(whisper);
+      await client.waitFor(21);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ errorClass: 'TOO_MANY_REQUESTS' }),
+        expect.any(String),
+      );
+      expect(client.frames[20]).toEqual({
+        type: 'error',
+        error: { code: 'TOO_MANY_REQUESTS', message: expect.any(String) },
+      });
+      expect(messages.findSession).not.toHaveBeenCalled();
+    } finally {
+      client.close();
+    }
+  });
+
+  it('revokes all tabs on leave-game during a private read', async () => {
+    const { a, clients, reader, bus, logger } = await buildWhisperRoom();
+    const pending = Promise.withResolvers<typeof whisperSnapshot>();
+    reader.read.mockReturnValueOnce(pending.promise);
+    const games = {
+      findById: vi.fn().mockResolvedValue({ id: GAME_ID, masterId: MASTER_ID }),
+      isMember: vi.fn().mockResolvedValue(true),
+      removePlayer: vi.fn().mockResolvedValue(undefined),
+    };
+    try {
+      a.send(whisper);
+      await vi.waitFor(() => expect(reader.read).toHaveBeenCalledOnce());
+      await new LeaveGameService(games, bus).execute(GAME_ID, PLAYER_ID);
+      pending.resolve(whisperSnapshot);
+      expect(bus.presence('session:' + SESSION_ID)).not.toContain(PLAYER_ID);
+      await vi.waitFor(() =>
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ errorClass: 'RecipientMismatch' }),
+          expect.any(String),
+        ),
+      );
+      await Promise.all(clients.map(barrier));
+    } finally {
+      pending.resolve(whisperSnapshot);
+      for (const client of clients) client.close();
+    }
+  });
+
+  it.each([
+    ['55P03', 'PostgresLockTimeoutError'],
+    ['57014', 'PostgresStatementTimeoutError'],
+    ['ECONNREFUSED', 'PostgresConnectionRefusedError'],
+    [SKILL_ID, 'Error'],
+  ])(
+    'classifies PostgreSQL %s without leaking details',
+    async (code, errorClass) => {
+      const { a, clients, reader, logger } = await buildWhisperRoom();
+      const cause = Object.assign(new Error(SKILL_ID), {
+        code,
+        query: SKILL_ID,
+      });
+      reader.read.mockRejectedValueOnce(
+        code === '55P03' ? cause : new Error(SKILL_ID, { cause }),
+      );
+      try {
+        a.send(whisper);
+        await a.waitFor(1);
+        expect(a.frames.shift()).toMatchObject({
+          type: 'error',
+          requestId: REQUEST_ID,
+          error: { code: 'INTERNAL' },
+        });
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ errorClass }),
+          expect.any(String),
+        );
+        expect(JSON.stringify(logger.error.mock.calls)).not.toContain(SKILL_ID);
+        await Promise.all(clients.map(barrier));
+      } finally {
+        for (const client of clients) client.close();
+      }
+    },
+  );
+
+  it('drops a private roll when the connection leaves before delivery', async () => {
+    const { a, clients, reader, bus, logger } = await buildWhisperRoom();
+    const recipient = vi.spyOn(bus, 'hasRecipient');
+    const pending = Promise.withResolvers<typeof whisperSnapshot>();
+    reader.read.mockReturnValueOnce(pending.promise);
+    try {
+      a.send(whisper);
+      await vi.waitFor(() => expect(reader.read).toHaveBeenCalledOnce());
+      const [target] = recipient.mock.calls[0]!;
+      bus.leave(target.room, target.socketId);
+      pending.resolve(whisperSnapshot);
+      await vi.waitFor(() =>
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.objectContaining({ errorClass: 'RecipientMismatch' }),
+          expect.any(String),
+        ),
+      );
+      await Promise.all(clients.map(barrier));
+    } finally {
+      for (const client of clients) client.close();
+    }
+  });
+
+  it('times out at six seconds and drops the late result', async () => {
+    const { a, clients, reader, logger } = await buildWhisperRoom();
+    const pending = Promise.withResolvers<typeof whisperSnapshot>();
+    const started = Promise.withResolvers<void>();
+    reader.read.mockImplementationOnce(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      a.send(whisper);
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(5999);
+      expect(logger.error).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(logger.error).toHaveBeenCalledOnce();
+      await a.waitFor(1);
+      expect(a.frames.shift()).toMatchObject({
+        type: 'error',
+        requestId: REQUEST_ID,
+        error: { code: 'INTERNAL' },
+      });
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({ errorClass: 'PrivateRollTimeoutError' }),
+        expect.any(String),
+      );
+      pending.resolve(whisperSnapshot);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(reader.read).toHaveBeenCalledTimes(1);
+      vi.useRealTimers();
+      await Promise.all(clients.map(barrier));
+    } finally {
+      vi.useRealTimers();
+      for (const client of clients) client.close();
+    }
+  });
 
   it('sends history, then the test snapshot, then the combat state on join', async () => {
     const { url, messages, combat } = await buildJoinedApp();
@@ -598,7 +1078,7 @@ describe('chatGateway unexpected errors', () => {
   });
 
   async function buildApp(execute: () => Promise<never>) {
-    const logger = { error: vi.fn() };
+    const logger = { error: vi.fn(), warn: vi.fn() };
     const app = Fastify();
     await app.register(websocketPlugin);
     const bus = new InMemoryMessageBus();
@@ -615,7 +1095,7 @@ describe('chatGateway unexpected errors', () => {
     });
     const port = await listen(app);
 
-    return { logger, url: `ws://127.0.0.1:${port}/ws?token=p1` };
+    return { bus, logger, url: `ws://127.0.0.1:${port}/ws?token=p1` };
   }
 
   const peChange = {
@@ -625,7 +1105,22 @@ describe('chatGateway unexpected errors', () => {
     delta: 1,
   };
 
-  it('logs a plain error with its context and answers INTERNAL', async () => {
+  it('does not send an uncorrelated domain error after disconnect', async () => {
+    const pending = Promise.withResolvers<never>();
+    const execute = vi.fn(() => pending.promise);
+    const { bus, url, logger } = await buildApp(execute);
+    const unregister = vi.spyOn(bus, 'unregister');
+    const client = collectFrames(url);
+    client.send(peChange);
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    client.close();
+    await vi.waitFor(() => expect(unregister).toHaveBeenCalledOnce());
+    pending.reject(new ChatForbiddenError());
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('logs a sanitized error with its context and answers INTERNAL', async () => {
     const boom = new Error('boom');
     const { logger, url } = await buildApp(() => Promise.reject(boom));
     const client = collectFrames(url);
@@ -639,7 +1134,7 @@ describe('chatGateway unexpected errors', () => {
         step: 'character.pe-change',
         sessionId: SESSION_ID,
         playerId: 'p1',
-        err: boom,
+        errorClass: 'Error',
       },
       expect.any(String),
     );

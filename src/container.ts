@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { Database } from '@infra/db/index.js';
+import { createPrivateRollReads } from '@infra/db/private-roll-reads.js';
 import {
   authSessionRepository,
   credentialsRepository,
@@ -48,6 +49,7 @@ import { NextTurnService } from '@modules/chat/next-turn/next-turn.service.js';
 import type { PlayerDirectory } from '@shared/player-directory/player-directory.contract.js';
 import type { SkillCatalog } from '@modules/rules/skill-catalog.contract.js';
 import { RollDiceService } from '@modules/chat/roll-dice/roll-dice.service.js';
+import { RollPrivateDiceService } from '@modules/chat/roll-private-dice/roll-private-dice.service.js';
 import { RollInitiativeService } from '@modules/chat/roll-initiative/roll-initiative.service.js';
 import { RollMonsterTestService } from '@modules/chat/roll-monster-test/roll-monster-test.service.js';
 import { SendMessageService } from '@modules/chat/send-message/send-message.service.js';
@@ -140,6 +142,8 @@ export function buildContainer(deps: {
   db: Database;
   app: FastifyInstance;
 }): Container {
+  const { reader, close } = createPrivateRollReads();
+  deps.app.addHook('onClose', async () => close());
   const players = playerRepository();
   const authCredentials = credentialsRepository();
   const authSessions = authSessionRepository();
@@ -155,7 +159,7 @@ export function buildContainer(deps: {
   const combat = combatRepository();
   const combatants = combatantSourceRepository();
 
-  const bus = new InMemoryMessageBus();
+  const bus = new InMemoryMessageBus(deps.app.log);
   const sessionNotifier = new GameSessionNotifierService(
     sessions,
     gameAccess,
@@ -262,7 +266,7 @@ export function buildContainer(deps: {
         joinGame: new JoinGameService(games),
         updateGame: new UpdateGameService(games),
         deleteGame: new DeleteGameService(games),
-        leaveGame: new LeaveGameService(games),
+        leaveGame: new LeaveGameService(games, bus),
         query: new GameQueryService(games, playerDirectory),
       },
       character: {
@@ -322,6 +326,7 @@ export function buildContainer(deps: {
           combat,
         ),
         sendMessage: new SendMessageService(chatMessages, gameAccess, bus),
+        rollPrivateDice: new RollPrivateDiceService(reader, systemRng),
         rollDice: new RollDiceService(
           chatMessages,
           gameAccess,

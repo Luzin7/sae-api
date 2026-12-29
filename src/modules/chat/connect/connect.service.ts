@@ -48,7 +48,7 @@ export class ConnectService {
     const player = await resolvePlayerSummary(this.players, input.playerId);
 
     const room = chatRoom(input.sessionId);
-    this.bus.join(room, input.socketId);
+    this.bus.join(room, input.socketId, session.gameId);
     const presence = await resolvePresence(
       this.players,
       session.gameId,

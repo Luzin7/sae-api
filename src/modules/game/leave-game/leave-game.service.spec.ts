@@ -40,11 +40,30 @@ describe('LeaveGameService', () => {
 
   it('forbids the master from leaving their own game', async () => {
     const games = makeGames();
+    const connections = { revokePlayer: vi.fn() };
     vi.mocked(games.findById).mockResolvedValue(makeGame());
 
     await expect(
-      new LeaveGameService(games).execute('game-1', 'master-1'),
+      new LeaveGameService(games, connections).execute('game-1', 'master-1'),
     ).rejects.toBeInstanceOf(ForbiddenError);
     expect(games.removePlayer).not.toHaveBeenCalled();
+    expect(connections.revokePlayer).not.toHaveBeenCalled();
+  });
+
+  it('removes the player and revokes their game connections', async () => {
+    const games = makeGames();
+    const connections = { revokePlayer: vi.fn() };
+    vi.mocked(games.findById).mockResolvedValue(makeGame());
+    vi.mocked(games.isMember).mockResolvedValue(true);
+    vi.mocked(games.removePlayer).mockResolvedValue(undefined);
+
+    await new LeaveGameService(games, connections).execute('game-1', 'p1');
+
+    expect(games.removePlayer).toHaveBeenCalledExactlyOnceWith('game-1', 'p1');
+    expect(connections.revokePlayer).toHaveBeenCalledExactlyOnceWith(
+      'game-1',
+      'p1',
+    );
+    expect(games.removePlayer).toHaveBeenCalledBefore(connections.revokePlayer);
   });
 });

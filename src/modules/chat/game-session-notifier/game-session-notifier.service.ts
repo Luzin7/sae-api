@@ -9,7 +9,7 @@ import type { GameAccess } from '@shared/game-access/game-access.contract.js';
 import type { PlayerDirectory } from '@shared/player-directory/player-directory.contract.js';
 import type { ActiveSessionLookup } from '@shared/session/active-session.contract.js';
 import type { InMemoryMessageBus } from '../chat.bus.js';
-import { chatRoom, type RealtimeEvent } from '../chat.entity.js';
+import { chatRoom, type PublicEvent } from '../chat.entity.js';
 import { resolvePresence } from '../chat.players.js';
 import type { CombatRepository } from '../combat.repository.js';
 
@@ -107,7 +107,7 @@ export class GameSessionNotifierService implements GameSessionNotifier {
     }
   }
 
-  private async publish(gameId: string, event: RealtimeEvent): Promise<void> {
+  private async publish(gameId: string, event: PublicEvent): Promise<void> {
     try {
       const session = await this.sessions.findActiveByGame(gameId);
       if (!session) return;

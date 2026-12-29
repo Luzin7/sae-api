@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { DomainError } from '@shared/errors/domain-error.js';
 import type { FastifyInstance } from 'fastify';
 import type { RawData, WebSocket } from 'ws';
 import {
@@ -7,7 +9,9 @@ import {
   WS_RATE_WINDOW_MS,
 } from '@infra/ws/config.js';
 import type { InMemoryMessageBus } from './chat.bus.js';
-import { INACTIVE_COMBAT_STATE } from './chat.entity.js';
+import { chatRoom, INACTIVE_COMBAT_STATE } from './chat.entity.js';
+import { ChatForbiddenError, PrivateRollTimeoutError } from './chat.errors.js';
+import type { RollPrivateDiceService } from './roll-private-dice/roll-private-dice.service.js';
 import { type InboundFrame } from './chat.schemas.js';
 import type { NotifierLogger } from './game-session-notifier/game-session-notifier.service.js';
 import {
@@ -43,6 +47,7 @@ export interface ChatServices {
   connect: ConnectService;
   sendMessage: SendMessageService;
   rollDice: RollDiceService;
+  rollPrivateDice: RollPrivateDiceService;
   changeHp: ChangeHpService;
   changeMonsterHp: ChangeMonsterHpService;
   setMonsterAfflictions: SetMonsterAfflictionsService;
@@ -65,7 +70,7 @@ export interface ChatGatewayOptions {
   services: ChatServices;
   bus: InMemoryMessageBus;
   verifyWsToken: (token: string) => string | null;
-  logger: NotifierLogger;
+  logger: NotifierLogger & Pick<FastifyInstance['log'], 'warn'>;
 }
 
 interface SocketState {
@@ -86,7 +91,14 @@ export default async function chatGateway(
 ) {
   app.get<{ Querystring: WsQuery }>(
     '/ws',
-    { websocket: true },
+    {
+      websocket: true,
+      childLoggerFactory: (logger, bindings, options) =>
+        logger.child(bindings, {
+          ...options,
+          serializers: { req: () => ({ method: 'GET', url: '/ws' }) },
+        }),
+    },
     (socket, request) => {
       const token = request.query.token;
       const playerId = token ? opts.verifyWsToken(token) : null;
@@ -95,7 +107,7 @@ export default async function chatGateway(
         return;
       }
 
-      handleConnection(socket, playerId, request.id, opts);
+      handleConnection(socket, playerId, opts);
     },
   );
 }
@@ -103,9 +115,9 @@ export default async function chatGateway(
 function handleConnection(
   socket: WebSocket,
   playerId: string,
-  socketId: string,
   opts: ChatGatewayOptions,
 ): void {
+  const socketId = randomUUID();
   const state: SocketState = {
     playerId,
     socketId,
@@ -114,7 +126,11 @@ function handleConnection(
     rooms: new Set<string>(),
   };
 
-  opts.bus.register(socketId, playerId, sinkFor(socket));
+  opts.bus.register(
+    socketId,
+    playerId,
+    sinkFor(socket, { logger: opts.logger, playerId }),
+  );
 
   const heartbeat = setInterval(() => {
     if (!state.alive) {
@@ -163,34 +179,43 @@ async function handleMessage(
   data: RawData,
   opts: ChatGatewayOptions,
 ): Promise<void> {
+  const receivedAt = performance.now();
+  const context = { logger: opts.logger, playerId: state.playerId };
+  function refuse(code: string, message: string) {
+    opts.logger.warn(
+      { step: 'receive', errorClass: code, playerId: state.playerId },
+      'websocket frame rejected',
+    );
+    sendError(socket, { code, message }, context);
+  }
+
   if (rawByteLength(data) > WS_MAX_FRAME_BYTES) {
-    sendError(socket, 'VALIDATION', 'Frame maior que o permitido.');
-    return;
+    return refuse('VALIDATION', 'Frame maior que o permitido.');
   }
 
   if (!withinRateLimit(state)) {
-    sendError(socket, 'TOO_MANY_REQUESTS', 'Muitas mensagens em pouco tempo.');
-    return;
+    return refuse('TOO_MANY_REQUESTS', 'Muitas mensagens em pouco tempo.');
   }
 
   const frame = parseFrame(data);
-  if (!frame) {
-    sendError(socket, 'VALIDATION', 'Frame inválido.');
-    return;
-  }
+  if (!frame) return refuse('VALIDATION', 'Frame inválido.');
 
-  await dispatch(socket, state, frame, opts);
+  await dispatch({ socket, state, frame, opts, receivedAt });
 }
 
-async function dispatch(
-  socket: WebSocket,
-  state: SocketState,
-  frame: InboundFrame,
-  opts: ChatGatewayOptions,
-): Promise<void> {
+interface Command {
+  socket: WebSocket;
+  state: SocketState;
+  frame: InboundFrame;
+  opts: ChatGatewayOptions;
+  receivedAt: number;
+}
+
+async function dispatch({ socket, state, frame, opts, receivedAt }: Command) {
+  const context = { logger: opts.logger, playerId: state.playerId };
   try {
     if (frame.type === 'ping') {
-      sendEvent(socket, { type: 'pong' });
+      sendEvent(socket, { type: 'pong' }, context);
       return;
     }
 
@@ -203,15 +228,27 @@ async function dispatch(
         },
       );
       state.rooms.add(frame.sessionId);
-      sendEvent(socket, {
-        type: 'chat.history',
-        messages: toWireMessages(history),
-      });
-      sendEvent(socket, { type: 'session.test-snapshot', test: openTest });
-      sendEvent(socket, {
-        type: 'session.combat',
-        ...(combat ?? INACTIVE_COMBAT_STATE),
-      });
+      sendEvent(
+        socket,
+        {
+          type: 'chat.history',
+          messages: toWireMessages(history),
+        },
+        context,
+      );
+      sendEvent(
+        socket,
+        { type: 'session.test-snapshot', test: openTest },
+        context,
+      );
+      sendEvent(
+        socket,
+        {
+          type: 'session.combat',
+          ...(combat ?? INACTIVE_COMBAT_STATE),
+        },
+        context,
+      );
       return;
     }
 
@@ -221,6 +258,11 @@ async function dispatch(
         sessionId: frame.sessionId,
         body: frame.body,
       });
+      return;
+    }
+
+    if (frame.type === 'dice.roll.private') {
+      await deliverPrivateRoll({ socket, state, frame, opts, receivedAt });
       return;
     }
 
@@ -381,18 +423,115 @@ async function dispatch(
       });
     }
   } catch (error) {
-    sendDomainError(socket, error, (unexpected) =>
-      opts.logger.error(
-        {
-          step: frame.type,
-          sessionId: 'sessionId' in frame ? frame.sessionId : undefined,
-          playerId: state.playerId,
-          err: unexpected,
-        },
-        'unexpected websocket handler error',
-      ),
+    const requestId = 'requestId' in frame ? frame.requestId : undefined;
+    if (error instanceof DomainError && !requestId) {
+      if (socket.readyState !== socket.OPEN) return;
+      sendDomainError(socket, error, context);
+      return;
+    }
+    const level = commandErrorLevel(error);
+    opts.logger[level](
+      {
+        step: frame.type,
+        sessionId: 'sessionId' in frame ? frame.sessionId : undefined,
+        playerId: state.playerId,
+        errorClass: failureClass(error),
+      },
+      'websocket command failed',
     );
+    if (socket.readyState !== socket.OPEN) return;
+    sendDomainError(socket, error, { ...context, requestId });
   }
+}
+
+function commandErrorLevel(error: unknown): 'warn' | 'error' {
+  if (
+    error instanceof DomainError &&
+    (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
+  ) {
+    return 'warn';
+  }
+  return 'error';
+}
+
+function databaseFailure(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object' || !('code' in error))
+    return undefined;
+  switch (error.code) {
+    case '55P03':
+      return 'PostgresLockTimeoutError';
+    case '57014':
+      return 'PostgresStatementTimeoutError';
+    case '40P01':
+      return 'PostgresDeadlockError';
+    case '53300':
+      return 'PostgresConnectionLimitError';
+    case 'CONNECT_TIMEOUT':
+      return 'PostgresConnectTimeoutError';
+    case 'ECONNREFUSED':
+      return 'PostgresConnectionRefusedError';
+    default:
+      return undefined;
+  }
+}
+
+function failureClass(error: unknown): string {
+  if (error instanceof PrivateRollTimeoutError)
+    return 'PrivateRollTimeoutError';
+  if (error instanceof DomainError) return error.code;
+  const postgres =
+    databaseFailure(error) ??
+    databaseFailure(error instanceof Error ? error.cause : undefined);
+  if (postgres) return postgres;
+  if (error instanceof TypeError) return 'TypeError';
+  return 'Error';
+}
+
+type PrivateCommand = Command & { frame: { type: 'dice.roll.private' } };
+
+async function deliverPrivateRoll({
+  socket,
+  state,
+  frame,
+  opts,
+  receivedAt,
+}: PrivateCommand) {
+  const { playerId, socketId } = state;
+  const { sessionId, characterId, skillId, requestId } = frame;
+  const room = chatRoom(sessionId);
+  const target = {
+    room,
+    playerId,
+    socketId,
+    membership: opts.bus.membership(room, socketId),
+  };
+  if (!state.rooms.has(sessionId) || !opts.bus.hasRecipient(target))
+    throw new ChatForbiddenError();
+
+  const roll = await opts.services.rollPrivateDice.execute(
+    {
+      playerId,
+      sessionId,
+      characterId,
+      skillId,
+    },
+    receivedAt,
+  );
+  if (socket.readyState !== socket.OPEN || !state.rooms.has(sessionId)) return;
+  const delivered = opts.bus.publishToPlayer({
+    ...target,
+    event: { type: 'dice.rolled.private', requestId, roll },
+  });
+  if (!delivered)
+    opts.logger.error(
+      {
+        step: 'deliver',
+        errorClass: 'RecipientMismatch',
+        playerId,
+        type: frame.type,
+      },
+      'private delivery dropped',
+    );
 }
 
 function withinRateLimit(state: SocketState): boolean {

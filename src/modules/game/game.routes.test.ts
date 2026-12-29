@@ -74,7 +74,7 @@ function makeServices(
     joinGame: new JoinGameService(games),
     updateGame: new UpdateGameService(games),
     deleteGame: new DeleteGameService(games),
-    leaveGame: new LeaveGameService(games),
+    leaveGame: new LeaveGameService(games, { revokePlayer: vi.fn() }),
     query: new GameQueryService(games, players),
   };
 }
