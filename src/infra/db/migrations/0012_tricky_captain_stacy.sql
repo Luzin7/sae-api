@@ -1,0 +1,4 @@
+SET LOCAL lock_timeout = '5s';--> statement-breakpoint
+SET LOCAL statement_timeout = '60s';--> statement-breakpoint
+ALTER TABLE "character" ADD COLUMN "conditions" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "character" ADD CONSTRAINT "character_conditions_check" CHECK ("character"."conditions" IN ('{}'::text[], '{paralisado}'::text[], '{caído}'::text[], '{paralisado,caído}'::text[], '{imobilizado}'::text[], '{paralisado,imobilizado}'::text[], '{caído,imobilizado}'::text[], '{paralisado,caído,imobilizado}'::text[], '{envenenado}'::text[], '{paralisado,envenenado}'::text[], '{caído,envenenado}'::text[], '{paralisado,caído,envenenado}'::text[], '{imobilizado,envenenado}'::text[], '{paralisado,imobilizado,envenenado}'::text[], '{caído,imobilizado,envenenado}'::text[], '{paralisado,caído,imobilizado,envenenado}'::text[]));

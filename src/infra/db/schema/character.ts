@@ -14,6 +14,7 @@ import {
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
+import { CONDITIONS, type Condition } from '@shared/rules/conditions.js';
 import {
   itemSlotEnum,
   itemTypeEnum,
@@ -23,6 +24,16 @@ import {
 import { game } from './game.js';
 import { player } from './player.js';
 import { skill } from './skill.js';
+
+const conditionSets = CONDITIONS.reduce<Condition[][]>(
+  (sets, condition) => [...sets, ...sets.map((set) => [...set, condition])],
+  [[]],
+);
+
+const allowedConditions = sql.join(
+  conditionSets.map((set) => sql.raw(`'{${set.join(',')}}'::text[]`)),
+  sql`, `,
+);
 
 export const character = pgTable(
   'character',
@@ -110,6 +121,10 @@ export const character = pgTable(
     }),
     motivation: text('motivation'),
     afflictions: text('afflictions').array(),
+    conditions: text('conditions')
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     socialClass: socialClassEnum('social_class'),
     vaalaques: integer('vaalaques').default(0).notNull(),
     bonds: text('bonds').array(),
@@ -132,6 +147,10 @@ export const character = pgTable(
     ),
     index('character_game_idx').on(t.gameId),
     check('character_np_check', sql`${t.np} BETWEEN 1 AND 20`),
+    check(
+      'character_conditions_check',
+      sql`${t.conditions} IN (${allowedConditions})`,
+    ),
     check(
       'character_effort_range_check',
       sql`${t.currentEffort} >= 0 AND ${t.currentEffort} <= ${t.maxEffort}`,

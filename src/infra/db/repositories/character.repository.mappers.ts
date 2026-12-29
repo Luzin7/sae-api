@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeConditions } from '@shared/rules/conditions.js';
 import type {
   Character,
   CharacterItem,
@@ -51,6 +52,7 @@ export function toCharacter(row: CharacterRow): Character {
     profession: row.profession,
     motivation: row.motivation,
     afflictions: row.afflictions ?? [],
+    conditions: normalizeConditions(row.conditions),
     socialClass: row.socialClass,
     vaalaques: row.vaalaques,
     bonds: row.bonds ?? [],

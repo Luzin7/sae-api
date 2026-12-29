@@ -1,4 +1,5 @@
 import type { AfflictionKey } from '@shared/rules/afflictions.js';
+import type { Condition } from '@shared/rules/conditions.js';
 import type { ProficiencyLevel } from '@shared/rules/proficiency.js';
 import type { SizeExtremeBand } from '@shared/rules/size.js';
 import type { SocialClassKey } from '@shared/rules/social-classes.js';
@@ -51,6 +52,7 @@ export interface Character extends AttributeScores, ProficiencyScores {
   profession: string | null;
   motivation: string | null;
   afflictions: string[];
+  conditions: Condition[];
   socialClass: SocialClassKey | null;
   vaalaques: number;
   bonds: string[];
