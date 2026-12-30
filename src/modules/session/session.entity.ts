@@ -23,7 +23,10 @@ export interface LogCursor {
 export const DEFAULT_LOG_PAGE: Page = { limit: 50, offset: 0 };
 
 const LogCursorSchema = z.object({
-  createdAt: z.string().datetime(),
+  createdAt: z
+    .string()
+    .datetime()
+    .refine((value) => !value.startsWith('0000-')),
   id: z.string().uuid(),
 });
 

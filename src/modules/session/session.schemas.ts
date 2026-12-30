@@ -22,8 +22,7 @@ const EventTypesQuerySchema = z
     const items = Array.isArray(value) ? value : [value];
     const parts = items
       .flatMap((entry) => entry.split(','))
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0);
+      .map((entry) => entry.trim());
 
     return [...new Set(parts)];
   })
@@ -36,29 +35,32 @@ export const ListLogsQuerySchema = z
     cursor: z.string().min(1).optional(),
     eventTypes: EventTypesQuerySchema.optional(),
   })
-  .superRefine((query, ctx) => {
+  .transform((query, ctx): LogQuery => {
     if (query.cursor && query.offset > 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['cursor'],
         message: 'Não combine cursor e offset.',
       });
+      return z.NEVER;
     }
-    if (query.cursor && decodeLogCursor(query.cursor) === null) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['cursor'],
-        message: 'Cursor inválido.',
-      });
-    }
-  })
-  .transform((query): LogQuery => {
-    const decoded = query.cursor ? decodeLogCursor(query.cursor) : null;
+
     const result: LogQuery = {
       limit: query.limit,
       offset: query.offset,
     };
-    if (decoded) result.cursor = decoded;
+    if (query.cursor) {
+      const decoded = decodeLogCursor(query.cursor);
+      if (decoded === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['cursor'],
+          message: 'Cursor inválido.',
+        });
+        return z.NEVER;
+      }
+      result.cursor = decoded;
+    }
     if (query.eventTypes) result.eventTypes = query.eventTypes;
 
     return result;

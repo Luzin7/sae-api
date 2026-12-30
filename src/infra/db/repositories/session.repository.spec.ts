@@ -137,6 +137,36 @@ describe('sessionRepository.listLogs', () => {
       ]),
     );
   });
+
+  it('returns nextCursor null when hasMore is false', async () => {
+    const id1 = '22222222-2222-2222-2222-222222222222';
+    const ts = '2026-12-29T20:15:00.123456Z';
+    const fake = captureDatabase([makeLogRow(id1, ts)]);
+
+    const result = await sessionRepository(fake.database).listLogs(
+      'session-1',
+      {
+        limit: 2,
+        offset: 0,
+      },
+    );
+
+    expect(result.logs).toHaveLength(1);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it('passes offset through when paginating without a cursor', async () => {
+    const id1 = '22222222-2222-2222-2222-222222222222';
+    const ts = '2026-12-29T20:15:00.123456Z';
+    const fake = captureDatabase([makeLogRow(id1, ts)]);
+
+    await sessionRepository(fake.database).listLogs('session-1', {
+      limit: 10,
+      offset: 25,
+    });
+
+    expect(fake.captured.offset).toBe(25);
+  });
 });
 
 describe('chatMessageRepository.findLatestTest', () => {

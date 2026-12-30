@@ -184,5 +184,15 @@ describe('session log cursor codec', () => {
         ).toString('base64url'),
       ),
     ).toBeNull();
+    expect(
+      decodeLogCursor(
+        Buffer.from(
+          JSON.stringify({
+            createdAt: '0000-01-01T00:00:00.000000Z',
+            id: ID,
+          }),
+        ).toString('base64url'),
+      ),
+    ).toBeNull();
   });
 });

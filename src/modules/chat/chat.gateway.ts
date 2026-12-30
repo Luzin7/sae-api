@@ -152,11 +152,29 @@ function handleConnection(
     state.alive = true;
   });
   socket.on('message', (data) => {
-    handleMessage(socket, state, data, opts).catch(() => undefined);
+    handleMessage(socket, state, data, opts).catch((error) => {
+      opts.logger.error(
+        {
+          step: 'handleMessage',
+          playerId: state.playerId,
+          errorClass: failureClass(error),
+        },
+        'websocket message handler failed',
+      );
+    });
   });
   socket.on('close', () => {
     clearInterval(heartbeat);
-    leaveAll(state, opts).catch(() => undefined);
+    leaveAll(state, opts).catch((error) => {
+      opts.logger.error(
+        {
+          step: 'leaveAll',
+          playerId: state.playerId,
+          errorClass: failureClass(error),
+        },
+        'websocket close handler failed',
+      );
+    });
   });
 }
 
@@ -171,8 +189,16 @@ async function leaveAll(
         socketId: state.socketId,
         sessionId,
       });
-    } catch {
-      // Disconnect cleanup is best-effort; a dead socket must not crash.
+    } catch (error) {
+      opts.logger.error(
+        {
+          step: 'leave',
+          sessionId,
+          playerId: state.playerId,
+          errorClass: failureClass(error),
+        },
+        'websocket disconnect cleanup failed',
+      );
     }
   }
 
