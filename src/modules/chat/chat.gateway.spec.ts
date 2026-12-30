@@ -344,7 +344,10 @@ describe('chatGateway session state', () => {
         startedAt: new Date(),
         endedAt: null,
       }),
-      listLogs: async (id) => logs.filter((log) => log.sessionId === id),
+      listLogs: async (id) => ({
+        logs: logs.filter((log) => log.sessionId === id),
+        nextCursor: null,
+      }),
     };
     vi.stubEnv('JWT_SECRET', 'test-secret-key-for-tests-only');
     await app.register(authPlugin);

@@ -74,15 +74,14 @@ export default async function sessionRoutes(
       const { gameId, sessionId } = SessionLogParamsSchema.parse(
         request.params,
       );
-      const page = ListLogsQuerySchema.parse(request.query);
-      const logs = await opts.services.listLogs.execute(
+      const query = ListLogsQuerySchema.parse(request.query);
+
+      return opts.services.listLogs.execute(
         gameId,
         sessionId,
         request.playerId,
-        page,
+        query,
       );
-
-      return { logs };
     },
   );
 }

@@ -27,8 +27,9 @@ function build() {
     masterId: 'master-1',
   });
   vi.mocked(access.isMember).mockResolvedValue(true);
+  vi.mocked(combatants.listByGame).mockResolvedValue([]);
 
-  return { messages, service };
+  return { messages, combatants, service };
 }
 
 const input = {
@@ -55,6 +56,49 @@ describe('DeclareTestService', () => {
         payload: expect.objectContaining({ grade: 4, cd: 20 }),
       }),
     );
+  });
+
+  it('snapshots only deduplicated player characters for open tests', async () => {
+    const { messages, combatants, service } = build();
+    vi.mocked(combatants.listByGame).mockResolvedValue([
+      { kind: 'character', refId: 'char-1', name: 'Ana', ownerPlayerId: 'p1' },
+      { kind: 'character', refId: 'char-1', name: 'Ana', ownerPlayerId: 'p1' },
+      { kind: 'character', refId: 'npc-1', name: 'NPC', ownerPlayerId: null },
+      { kind: 'monster', refId: 'mon-1', name: 'Goblin', ownerPlayerId: null },
+      { kind: 'character', refId: 'char-2', name: 'Bia', ownerPlayerId: 'p2' },
+    ]);
+
+    const test = await service.execute({ ...input, grade: 3 });
+
+    expect(test.eligibleCharacterIds).toEqual(['char-1', 'char-2']);
+    expect(messages.appendLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'test_declared',
+        payload: expect.objectContaining({
+          eligibleCharacterIds: ['char-1', 'char-2'],
+        }),
+      }),
+    );
+  });
+
+  it('omits eligibleCharacterIds for targeted tests', async () => {
+    const { combatants, service } = build();
+    vi.mocked(combatants.findByRef).mockResolvedValue({
+      kind: 'character',
+      refId: 'char-1',
+      name: 'Ana',
+      ownerPlayerId: 'p1',
+    });
+
+    const test = await service.execute({
+      ...input,
+      grade: 3,
+      mode: 'targeted',
+      targetCharacterId: 'char-1',
+    });
+
+    expect(test.eligibleCharacterIds).toBeUndefined();
+    expect(combatants.listByGame).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown grade without appending', async () => {

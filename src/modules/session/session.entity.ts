@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { RollKind } from '@shared/dice/roll.js';
 import type { AttributeKey } from '@shared/rules/attributes.js';
 
 export interface GameSession {
@@ -14,7 +15,35 @@ export interface Page {
   offset: number;
 }
 
+export interface LogCursor {
+  createdAt: string;
+  id: string;
+}
+
 export const DEFAULT_LOG_PAGE: Page = { limit: 50, offset: 0 };
+
+const LogCursorSchema = z.object({
+  createdAt: z.string().datetime(),
+  id: z.string().uuid(),
+});
+
+export function encodeLogCursor(cursor: LogCursor): string {
+  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url');
+}
+
+export function decodeLogCursor(raw: string): LogCursor | null {
+  try {
+    const parsed: unknown = JSON.parse(
+      Buffer.from(raw, 'base64url').toString('utf8'),
+    );
+    const result = LogCursorSchema.safeParse(parsed);
+    if (!result.success) return null;
+
+    return result.data;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Typed payloads per session event. The key set MUST stay in sync with the
@@ -24,6 +53,10 @@ export const DEFAULT_LOG_PAGE: Page = { limit: 50, offset: 0 };
 export interface DiceRollPayload {
   expression: string;
   results: number[];
+  result?: number;
+  kind?: RollKind;
+  skillBonus?: number;
+  bExp?: number;
   total: number;
   testId?: string;
   cd?: number;
@@ -135,6 +168,7 @@ export interface TestDeclaredPayload {
   mode: 'open' | 'targeted';
   targetCharacterId: string | null;
   targetName: string | null;
+  eligibleCharacterIds?: string[];
 }
 
 export interface TestClosedPayload {
@@ -163,9 +197,27 @@ export type SessionEvent = {
   [K in SessionEventType]: { eventType: K; payload: SessionEventPayloadMap[K] };
 }[SessionEventType];
 
+export const SESSION_EVENT_TYPES = [
+  'dice_roll',
+  'hp_change',
+  'pe_change',
+  'chat',
+  'player_join',
+  'player_leave',
+  'master_broadcast',
+  'initiative',
+  'combat_state',
+  'test_declared',
+  'test_closed',
+] as const satisfies readonly SessionEventType[];
+
 export const DiceRollPayloadSchema = z.object({
   expression: z.string().min(1),
   results: z.array(z.number().int()),
+  result: z.number().int().optional(),
+  kind: z.enum(['best', 'worst', 'single']).optional(),
+  skillBonus: z.number().int().optional(),
+  bExp: z.number().int().optional(),
   total: z.number().int(),
   testId: z.string().min(1).optional(),
   cd: z.number().int().optional(),
@@ -253,6 +305,7 @@ export const TestDeclaredPayloadSchema = z.object({
   mode: z.enum(['open', 'targeted']),
   targetCharacterId: z.string().min(1).nullable(),
   targetName: z.string().min(1).nullable(),
+  eligibleCharacterIds: z.array(z.string().min(1)).optional(),
 });
 
 export const TestClosedPayloadSchema = z.object({
@@ -290,6 +343,16 @@ export interface SessionLog {
   eventType: SessionEventType;
   payload: SessionEventPayload;
   createdAt: Date;
+}
+
+export interface LogQuery extends Page {
+  cursor?: LogCursor;
+  eventTypes?: SessionEventType[];
+}
+
+export interface SessionLogPage {
+  logs: SessionLog[];
+  nextCursor: string | null;
 }
 
 export type AppendLogInput = {

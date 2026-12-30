@@ -5,8 +5,8 @@ import {
 } from '../session.authorization.js';
 import {
   DEFAULT_LOG_PAGE,
-  type Page,
-  type SessionLog,
+  type LogQuery,
+  type SessionLogPage,
 } from '../session.entity.js';
 import type { SessionRepository } from '../session.repository.js';
 
@@ -20,11 +20,11 @@ export class ListLogsService {
     gameId: string,
     sessionId: string,
     playerId: string,
-    page: Page = DEFAULT_LOG_PAGE,
-  ): Promise<SessionLog[]> {
+    query: LogQuery = DEFAULT_LOG_PAGE,
+  ): Promise<SessionLogPage> {
     await requireParticipant(this.access, gameId, playerId);
     await requireSessionInGame(this.sessions, gameId, sessionId);
 
-    return this.sessions.listLogs(sessionId, page);
+    return this.sessions.listLogs(sessionId, query);
   }
 }

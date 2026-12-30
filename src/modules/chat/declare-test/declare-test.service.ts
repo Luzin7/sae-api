@@ -57,6 +57,11 @@ export class DeclareTestService {
       targetCharacterId: targeted ? input.targetCharacterId : null,
       targetName,
     };
+    if (!targeted) {
+      test.eligibleCharacterIds = await this.resolveEligibleCharacterIds(
+        session.gameId,
+      );
+    }
 
     await this.messages.appendLog({
       sessionId: input.sessionId,
@@ -69,6 +74,17 @@ export class DeclareTestService {
     this.bus.publish(chatRoom(input.sessionId), event);
 
     return test;
+  }
+
+  private async resolveEligibleCharacterIds(gameId: string): Promise<string[]> {
+    const combatants = await this.combatants.listByGame(gameId);
+    const ids = combatants
+      .filter(
+        (entry) => entry.kind === 'character' && entry.ownerPlayerId !== null,
+      )
+      .map((entry) => entry.refId);
+
+    return [...new Set(ids)];
   }
 
   private async resolveTargetName(

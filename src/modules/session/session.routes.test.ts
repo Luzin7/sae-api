@@ -115,4 +115,108 @@ describe('session routes', () => {
     expect(res.statusCode).toBe(403);
     expect(sessions.listLogs).not.toHaveBeenCalled();
   });
+
+  it('parses eventTypes and cursor and returns logs with nextCursor', async () => {
+    const sessions = makeSessions();
+    const access = makeAccess();
+    const cursorPayload = {
+      createdAt: '2026-12-29T20:15:00.123456Z',
+      id: '55555555-5555-5555-5555-555555555555',
+    };
+    const encodedCursor = Buffer.from(JSON.stringify(cursorPayload)).toString(
+      'base64url',
+    );
+    vi.mocked(access.findById).mockResolvedValue({
+      id: GAME_ID,
+      masterId: PLAYER_ID,
+    });
+    vi.mocked(sessions.findById).mockResolvedValue(makeSession());
+    vi.mocked(sessions.listLogs).mockResolvedValue({
+      logs: [],
+      nextCursor: 'next-cursor-1',
+    });
+    const app = await buildTestApp(makeServices(sessions, access));
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?eventTypes=test_declared,test_closed,dice_roll&cursor=${encodedCursor}&limit=25`,
+      headers: { cookie: `token=${makeAuthToken(app)}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ logs: [], nextCursor: 'next-cursor-1' });
+    expect(sessions.listLogs).toHaveBeenCalledWith(SESSION_ID, {
+      limit: 25,
+      offset: 0,
+      cursor: cursorPayload,
+      eventTypes: ['test_declared', 'test_closed', 'dice_roll'],
+    });
+  });
+
+  it('accepts repeated eventTypes query params and deduplicates them', async () => {
+    const sessions = makeSessions();
+    const access = makeAccess();
+    vi.mocked(access.findById).mockResolvedValue({
+      id: GAME_ID,
+      masterId: PLAYER_ID,
+    });
+    vi.mocked(sessions.findById).mockResolvedValue(makeSession());
+    vi.mocked(sessions.listLogs).mockResolvedValue({
+      logs: [],
+      nextCursor: null,
+    });
+    const app = await buildTestApp(makeServices(sessions, access));
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?eventTypes=dice_roll&eventTypes=dice_roll,test_declared&offset=10`,
+      headers: { cookie: `token=${makeAuthToken(app)}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(sessions.listLogs).toHaveBeenCalledWith(SESSION_ID, {
+      limit: 50,
+      offset: 10,
+      eventTypes: ['dice_roll', 'test_declared'],
+    });
+  });
+
+  it('rejects unknown eventTypes, invalid cursor, or cursor combined with offset', async () => {
+    const sessions = makeSessions();
+    const access = makeAccess();
+    vi.mocked(access.findById).mockResolvedValue({
+      id: GAME_ID,
+      masterId: PLAYER_ID,
+    });
+    vi.mocked(sessions.findById).mockResolvedValue(makeSession());
+    const app = await buildTestApp(makeServices(sessions, access));
+    const token = makeAuthToken(app);
+    const validCursor = Buffer.from(
+      JSON.stringify({
+        createdAt: '2026-12-29T20:15:00.123456Z',
+        id: '55555555-5555-5555-5555-555555555555',
+      }),
+    ).toString('base64url');
+
+    const badEvent = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?eventTypes=unknown_event`,
+      headers: { cookie: `token=${token}` },
+    });
+    const badCursor = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?cursor=invalid`,
+      headers: { cookie: `token=${token}` },
+    });
+    const mixed = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?cursor=${validCursor}&offset=5`,
+      headers: { cookie: `token=${token}` },
+    });
+
+    expect(badEvent.statusCode).toBe(400);
+    expect(badCursor.statusCode).toBe(400);
+    expect(mixed.statusCode).toBe(400);
+    expect(sessions.listLogs).not.toHaveBeenCalled();
+  });
 });

@@ -91,13 +91,17 @@ describe('ListLogsService', () => {
   it('returns paginated logs for a member in the right game', async () => {
     const sessions = makeSessions();
     const access = makeAccess();
+    const log = makeLog();
     vi.mocked(access.findById).mockResolvedValue({
       id: 'game-1',
       masterId: 'master-1',
     });
     vi.mocked(access.isMember).mockResolvedValue(true);
     vi.mocked(sessions.findById).mockResolvedValue(makeSession());
-    vi.mocked(sessions.listLogs).mockResolvedValue([makeLog()]);
+    vi.mocked(sessions.listLogs).mockResolvedValue({
+      logs: [log],
+      nextCursor: 'cursor-1',
+    });
 
     const result = await new ListLogsService(sessions, access).execute(
       'game-1',
@@ -107,6 +111,41 @@ describe('ListLogsService', () => {
     );
 
     expect(sessions.listLogs).toHaveBeenCalledWith('session-1', PAGE);
-    expect(result).toHaveLength(1);
+    expect(result).toEqual({ logs: [log], nextCursor: 'cursor-1' });
+  });
+
+  it('forwards eventTypes and decoded cursor to the repository', async () => {
+    const sessions = makeSessions();
+    const access = makeAccess();
+    const cursor = {
+      createdAt: '2026-12-29T20:15:00.123456Z',
+      id: '11111111-1111-1111-1111-111111111111',
+    };
+    const query = {
+      limit: 20,
+      offset: 0,
+      cursor,
+      eventTypes: ['test_declared' as const, 'dice_roll' as const],
+    };
+    vi.mocked(access.findById).mockResolvedValue({
+      id: 'game-1',
+      masterId: 'master-1',
+    });
+    vi.mocked(access.isMember).mockResolvedValue(true);
+    vi.mocked(sessions.findById).mockResolvedValue(makeSession());
+    vi.mocked(sessions.listLogs).mockResolvedValue({
+      logs: [],
+      nextCursor: null,
+    });
+
+    const result = await new ListLogsService(sessions, access).execute(
+      'game-1',
+      'session-1',
+      'p1',
+      query,
+    );
+
+    expect(sessions.listLogs).toHaveBeenCalledWith('session-1', query);
+    expect(result).toEqual({ logs: [], nextCursor: null });
   });
 });

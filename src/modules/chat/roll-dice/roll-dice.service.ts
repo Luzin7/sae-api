@@ -95,6 +95,10 @@ export class RollDiceService {
       characterId: input.characterId,
       skillId: input.skillId,
       results: rolled.rolls,
+      result: rolled.result,
+      kind: rolled.kind,
+      skillBonus: rolled.skillBonus,
+      bExp: rolled.bExp,
       total,
     };
     if (this.appliesTest(test, input)) {
