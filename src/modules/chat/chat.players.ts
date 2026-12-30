@@ -6,7 +6,6 @@ import type {
 } from './chat.entity.js';
 import type { PlayerDirectory } from '@shared/player-directory/player-directory.contract.js';
 
-/** Resolves one player's display name or fails the frame (no anonymous room). */
 export async function resolvePlayerSummary(
   directory: PlayerDirectory,
   playerId: string,
@@ -29,11 +28,6 @@ function toPresence(
   };
 }
 
-/**
- * Resolves a room's connected ids into the presence snapshot. Unknown ids are
- * dropped; presence is best-effort and must never throw. The master is moved
- * out of `players` so the roster never renders them as a character owner.
- */
 export async function resolvePresence(
   directory: PlayerDirectory,
   gameId: string,
@@ -56,7 +50,6 @@ export async function resolvePresence(
   };
 }
 
-/** One connected player, resolved through the same batch character lookup. */
 export async function resolvePlayerPresence(
   directory: PlayerDirectory,
   gameId: string,

@@ -202,12 +202,10 @@ export function makePlayerDirectory(
   };
 }
 
-/** RNG that always rolls the same d20 face. */
 export function fixedRng(value: number): Rng {
   return () => value;
 }
 
-/** RNG that walks a fixed sequence, repeating the last value forever. */
 export function sequenceRng(values: number[]): () => number {
   let index = 0;
 

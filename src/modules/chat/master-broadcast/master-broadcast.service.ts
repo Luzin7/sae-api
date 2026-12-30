@@ -19,7 +19,6 @@ export interface MasterBroadcastInput {
 
 type Clock = () => Date;
 
-/** Master-only narration. Persisted as `master_broadcast`, fanned out as `master.narration`. */
 export class MasterBroadcastService {
   constructor(
     private readonly messages: ChatMessageRepository,

@@ -17,7 +17,6 @@ export interface ChangeMonsterHpInput {
   delta: number;
 }
 
-/** Master-only: PS change on a monster instance in the combat. */
 export class ChangeMonsterHpService {
   constructor(
     private readonly messages: ChatMessageRepository,

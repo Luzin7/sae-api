@@ -183,6 +183,31 @@ describe('session.combat enemy redaction', () => {
     });
   });
 
+  it('shares one redacted event across player sockets and keeps the master original', () => {
+    const bus = new InMemoryMessageBus();
+    const masterSink = vi.fn();
+    const players = [vi.fn(), vi.fn()];
+    bus.register('s-master', 'master-1', masterSink);
+    bus.register('s-p1', 'p1', players[0]);
+    bus.register('s-p2', 'p2', players[1]);
+    bus.join('session:1', 's-master', 'game-1', 'master-1');
+    bus.join('session:1', 's-p1', 'game-1', 'master-1');
+    bus.join('session:1', 's-p2', 'game-1', 'master-1');
+
+    const event = { type: 'session.combat' as const, state: STATE };
+    bus.publish('session:1', event);
+
+    expect(players[0]).toHaveBeenCalledOnce();
+    expect(players[1]).toHaveBeenCalledOnce();
+    expect(players[0].mock.calls[0][0]).toBe(players[1].mock.calls[0][0]);
+    expect(players[0].mock.calls[0][0]).toEqual({
+      type: 'session.combat',
+      state: { ...STATE, entries: [HERO, REDACTED_MONSTER] },
+    });
+    expect(masterSink).toHaveBeenCalledExactlyOnceWith(event);
+    expect(masterSink.mock.calls[0][0].state).toBe(STATE);
+  });
+
   it('fails closed when room masterId is unknown', () => {
     const bus = new InMemoryMessageBus();
     const sink = vi.fn();

@@ -48,11 +48,6 @@ export function decodeLogCursor(raw: string): LogCursor | null {
   }
 }
 
-/**
- * Typed payloads per session event. The key set MUST stay in sync with the
- * `event_type` pgEnum in the Drizzle schema: the adapter assigns the row's
- * enum value to `SessionEventType`, so a mismatch fails the build.
- */
 export interface DiceRollPayload {
   expression: string;
   results: number[];

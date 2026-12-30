@@ -7,13 +7,8 @@ import {
 import { PrivateBroadcastError } from './chat.errors.js';
 import type { NotifierLogger } from './game-session-notifier/game-session-notifier.service.js';
 
-function eventForRecipient(
-  event: RealtimeEvent,
-  recipientPlayerId: string,
-  masterId: string | undefined,
-): RealtimeEvent {
+function redactedForPlayers(event: RealtimeEvent): RealtimeEvent {
   if (event.type !== 'session.combat') return event;
-  if (masterId && recipientPlayerId === masterId) return event;
 
   return { type: 'session.combat', state: redactCombatForPlayer(event.state) };
 }
@@ -32,11 +27,6 @@ interface Connection {
   sink: ChatSink;
 }
 
-/**
- * Single concrete implementation (locked decision: single instance, no Redis).
- * The one instance is created in `container.ts` and injected into the gateway
- * and publishing services — never a module-level socket map.
- */
 export class InMemoryMessageBus {
   private readonly rooms = new Map<
     string,
@@ -130,13 +120,14 @@ export class InMemoryMessageBus {
     const roomEntry = this.rooms.get(room);
     if (!roomEntry) return;
 
+    const playersEvent = redactedForPlayers(event);
     for (const socketId of roomEntry.members.keys()) {
       const connection = this.connections.get(socketId);
       if (!connection) continue;
-      this.deliver(
-        connection,
-        eventForRecipient(event, connection.playerId, roomEntry.masterId),
-      );
+      const isMaster =
+        Boolean(roomEntry.masterId) &&
+        connection.playerId === roomEntry.masterId;
+      this.deliver(connection, isMaster ? event : playersEvent);
     }
   }
 

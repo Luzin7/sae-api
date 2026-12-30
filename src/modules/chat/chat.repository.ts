@@ -91,11 +91,6 @@ export interface TestClosedLogPayload {
   testId: string;
 }
 
-/**
- * Typed payloads per log event. The key set mirrors the `event_type` pgEnum and
- * the session slice's payload map, so `GET .../logs` can parse every row this
- * slice writes. Extra keys are never added here.
- */
 export interface SessionLogPayloadMap {
   dice_roll: DiceRollLogPayload;
   hp_change: HpChangeLogPayload;
@@ -127,11 +122,6 @@ export interface AppendChatMessageInput {
   body: string;
 }
 
-/**
- * I/O seam over `session_log`. The insert is built in one place
- * (`insertSessionLog`), which the combat adapter also uses inside its
- * transaction, so a state change and its log row commit together.
- */
 export interface ChatMessageRepository {
   findSession(sessionId: string): Promise<ChatSessionRef | null>;
   appendChat(input: AppendChatMessageInput): Promise<StoredChatMessage>;
