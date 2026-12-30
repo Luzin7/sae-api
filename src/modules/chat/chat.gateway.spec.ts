@@ -856,6 +856,117 @@ describe('chatGateway session state', () => {
     }
   });
 
+  it('redacts monster vitals, afflictions and attributes for players on join and broadcast', async () => {
+    const { url, combat } = await buildJoinedApp();
+    const monster = CombatantPayloadSchema.parse({
+      combatantId: 'c-mon',
+      kind: 'monster',
+      refId: MONSTER_ID,
+      name: 'Brutamontes',
+      initiativeValue: 11,
+      hasRolled: true,
+      currentHp: 40,
+      maxHp: 50,
+      currentEffort: 4,
+      maxEffort: 10,
+      afflictions: ['fobia'],
+      cognition: 1,
+      psyche: -2,
+      instinct: 2,
+      constitution: 4,
+      motricity: 3,
+      perception: 0,
+    });
+    const redactedMonster = {
+      ...monster,
+      currentHp: null,
+      maxHp: null,
+      currentEffort: null,
+      maxEffort: null,
+      afflictions: [],
+      cognition: null,
+      psyche: null,
+      instinct: null,
+      constitution: null,
+      motricity: null,
+      perception: null,
+    };
+    const joinState = {
+      active: true,
+      turnIndex: 0,
+      round: 1,
+      entries: [monster],
+    };
+    const nextState = { ...joinState, round: 2 };
+    vi.mocked(combat.findState).mockResolvedValue(joinState);
+    vi.mocked(combat.advanceTurn).mockResolvedValue({
+      state: nextState,
+      advanced: true,
+      recovered: [],
+    });
+    const master = collectFrames(`${url}?token=master-1`);
+    const player = collectFrames(`${url}?token=p1`);
+    try {
+      master.send({ type: 'session.join', sessionId: SESSION_ID });
+      player.send({ type: 'session.join', sessionId: SESSION_ID });
+      await Promise.all([master.waitFor(3), player.waitFor(3)]);
+
+      expect(master.frames[2]).toEqual({
+        type: 'session.combat',
+        ...joinState,
+      });
+      expect(player.frames[2]).toEqual({
+        type: 'session.combat',
+        ...joinState,
+        entries: [redactedMonster],
+      });
+
+      master.send({
+        type: 'master.next-turn',
+        sessionId: SESSION_ID,
+        expectedTurnIndex: 0,
+        expectedRound: 1,
+      });
+      await vi.waitFor(() => {
+        expect(master.frames[3]).toEqual({
+          type: 'session.combat',
+          ...nextState,
+        });
+        expect(player.frames[3]).toEqual({
+          type: 'session.combat',
+          ...nextState,
+          entries: [redactedMonster],
+        });
+      });
+    } finally {
+      master.close();
+      player.close();
+    }
+  });
+
+  it('logs disconnect cleanup errors instead of swallowing them', async () => {
+    const { url, logger, services } = await buildJoinedApp();
+    vi.spyOn(services.leave, 'execute').mockRejectedValueOnce(
+      new TypeError('leave failed'),
+    );
+    const client = collectFrames(`${url}?token=p1`);
+    client.send({ type: 'session.join', sessionId: SESSION_ID });
+    await client.waitFor(3);
+    client.close();
+
+    await vi.waitFor(() => {
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: 'leave',
+          sessionId: SESSION_ID,
+          playerId: 'p1',
+          errorClass: 'TypeError',
+        }),
+        'websocket disconnect cleanup failed',
+      );
+    });
+  });
+
   it('dispatches master.close-test and broadcasts session.test-closed', async () => {
     const { url, messages } = await buildJoinedApp();
     vi.mocked(messages.findTestById).mockResolvedValue({

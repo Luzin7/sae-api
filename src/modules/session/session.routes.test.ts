@@ -213,10 +213,34 @@ describe('session routes', () => {
       url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?cursor=${validCursor}&offset=5`,
       headers: { cookie: `token=${token}` },
     });
+    const yearZeroCursor = Buffer.from(
+      JSON.stringify({
+        createdAt: '0000-01-01T00:00:00.000000Z',
+        id: '55555555-5555-5555-5555-555555555555',
+      }),
+    ).toString('base64url');
+    const yearZero = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?cursor=${yearZeroCursor}`,
+      headers: { cookie: `token=${token}` },
+    });
+    const trailingComma = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?eventTypes=dice_roll,`,
+      headers: { cookie: `token=${token}` },
+    });
+    const emptyEventTypes = await app.inject({
+      method: 'GET',
+      url: `/games/${GAME_ID}/session/${SESSION_ID}/logs?eventTypes=`,
+      headers: { cookie: `token=${token}` },
+    });
 
     expect(badEvent.statusCode).toBe(400);
     expect(badCursor.statusCode).toBe(400);
     expect(mixed.statusCode).toBe(400);
+    expect(yearZero.statusCode).toBe(400);
+    expect(trailingComma.statusCode).toBe(400);
+    expect(emptyEventTypes.statusCode).toBe(400);
     expect(sessions.listLogs).not.toHaveBeenCalled();
   });
 });

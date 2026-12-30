@@ -93,3 +93,107 @@ describe('private delivery', () => {
     expect(another).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('session.combat enemy redaction', () => {
+  const MONSTER = {
+    combatantId: 'c-mon',
+    kind: 'monster' as const,
+    refId: 'mon-1',
+    name: 'Brutamontes da Mina',
+    initiativeValue: 12,
+    hasRolled: true,
+    currentHp: 40,
+    maxHp: 50,
+    currentEffort: 4,
+    maxEffort: 10,
+    afflictions: ['fobia'],
+    cognition: 1,
+    psyche: -2,
+    instinct: 2,
+    constitution: 4,
+    motricity: 3,
+    perception: 0,
+  };
+
+  const HERO = {
+    combatantId: 'c-hero',
+    kind: 'character' as const,
+    refId: 'char-1',
+    name: 'Valentim',
+    initiativeValue: 15,
+    hasRolled: true,
+    currentHp: 30,
+    maxHp: 35,
+    currentEffort: 2,
+    maxEffort: 12,
+    afflictions: [],
+    cognition: 2,
+    psyche: 1,
+    instinct: 0,
+    constitution: 2,
+    motricity: 1,
+    perception: 3,
+  };
+
+  const STATE = {
+    active: true,
+    turnIndex: 0,
+    round: 2,
+    entries: [HERO, MONSTER],
+  };
+
+  const REDACTED_MONSTER = {
+    combatantId: 'c-mon',
+    kind: 'monster' as const,
+    refId: 'mon-1',
+    name: 'Brutamontes da Mina',
+    initiativeValue: 12,
+    hasRolled: true,
+    currentHp: null,
+    maxHp: null,
+    currentEffort: null,
+    maxEffort: null,
+    afflictions: [],
+    cognition: null,
+    psyche: null,
+    instinct: null,
+    constitution: null,
+    motricity: null,
+    perception: null,
+  };
+
+  it('sends full monster fields to the master and redacted fields to players', () => {
+    const bus = new InMemoryMessageBus();
+    const masterSink = vi.fn();
+    const playerSink = vi.fn();
+    bus.register('s-master', 'master-1', masterSink);
+    bus.register('s-player', 'p1', playerSink);
+    bus.join('session:1', 's-master', 'game-1', 'master-1');
+    bus.join('session:1', 's-player', 'game-1', 'master-1');
+
+    bus.publish('session:1', { type: 'session.combat', state: STATE });
+
+    expect(masterSink).toHaveBeenCalledExactlyOnceWith({
+      type: 'session.combat',
+      state: STATE,
+    });
+    expect(playerSink).toHaveBeenCalledExactlyOnceWith({
+      type: 'session.combat',
+      state: { ...STATE, entries: [HERO, REDACTED_MONSTER] },
+    });
+  });
+
+  it('fails closed when room masterId is unknown', () => {
+    const bus = new InMemoryMessageBus();
+    const sink = vi.fn();
+    bus.register('s-1', 'p1', sink);
+    bus.join('session:1', 's-1', 'game-1');
+
+    bus.publish('session:1', { type: 'session.combat', state: STATE });
+
+    expect(sink).toHaveBeenCalledExactlyOnceWith({
+      type: 'session.combat',
+      state: { ...STATE, entries: [HERO, REDACTED_MONSTER] },
+    });
+  });
+});

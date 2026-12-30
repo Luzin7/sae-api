@@ -1,10 +1,22 @@
-import type {
-  PrivateEvent,
-  PublicEvent,
-  RealtimeEvent,
+import {
+  type PrivateEvent,
+  type PublicEvent,
+  type RealtimeEvent,
+  redactCombatForPlayer,
 } from './chat.entity.js';
 import { PrivateBroadcastError } from './chat.errors.js';
 import type { NotifierLogger } from './game-session-notifier/game-session-notifier.service.js';
+
+function eventForRecipient(
+  event: RealtimeEvent,
+  recipientPlayerId: string,
+  masterId: string | undefined,
+): RealtimeEvent {
+  if (event.type !== 'session.combat') return event;
+  if (masterId && recipientPlayerId === masterId) return event;
+
+  return { type: 'session.combat', state: redactCombatForPlayer(event.state) };
+}
 
 interface Recipient {
   room: string;
@@ -28,7 +40,7 @@ interface Connection {
 export class InMemoryMessageBus {
   private readonly rooms = new Map<
     string,
-    { gameId?: string; members: Map<string, symbol> }
+    { gameId?: string; masterId?: string; members: Map<string, symbol> }
   >();
 
   private readonly connections = new Map<string, Connection>();
@@ -44,12 +56,19 @@ export class InMemoryMessageBus {
     for (const room of this.rooms.keys()) this.leave(room, socketId);
   }
 
-  join(room: string, socketId: string, gameId?: string): void {
+  join(
+    room: string,
+    socketId: string,
+    gameId?: string,
+    masterId?: string,
+  ): void {
     const entry = this.rooms.get(room) ?? {
       gameId,
+      masterId,
       members: new Map<string, symbol>(),
     };
     if (gameId && !entry.gameId) entry.gameId = gameId;
+    if (masterId) entry.masterId = masterId;
     if (!entry.members.has(socketId))
       entry.members.set(socketId, Symbol('room membership'));
     this.rooms.set(room, entry);
@@ -108,12 +127,16 @@ export class InMemoryMessageBus {
   publish(room: string, event: PublicEvent): void;
   publish(room: string, event: RealtimeEvent): void {
     if (event.type === 'dice.rolled.private') throw new PrivateBroadcastError();
-    const members = this.rooms.get(room)?.members;
-    if (!members) return;
+    const roomEntry = this.rooms.get(room);
+    if (!roomEntry) return;
 
-    for (const socketId of members.keys()) {
+    for (const socketId of roomEntry.members.keys()) {
       const connection = this.connections.get(socketId);
-      if (connection) this.deliver(connection, event);
+      if (!connection) continue;
+      this.deliver(
+        connection,
+        eventForRecipient(event, connection.playerId, roomEntry.masterId),
+      );
     }
   }
 

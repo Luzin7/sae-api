@@ -7,6 +7,7 @@ import {
   type ChatMessage,
   chatRoom,
   type OpenTestSnapshot,
+  redactCombatForPlayer,
   withAuthorRole,
 } from '../chat.entity.js';
 import { resolvePlayerSummary, resolvePresence } from '../chat.players.js';
@@ -48,7 +49,7 @@ export class ConnectService {
     const player = await resolvePlayerSummary(this.players, input.playerId);
 
     const room = chatRoom(input.sessionId);
-    this.bus.join(room, input.socketId, session.gameId);
+    this.bus.join(room, input.socketId, session.gameId, game.masterId);
     const presence = await resolvePresence(
       this.players,
       session.gameId,
@@ -81,7 +82,10 @@ export class ConnectService {
     );
 
     const openTest = await this.resolveOpenTest(input.sessionId);
-    const combat = await this.combat.findState(input.sessionId);
+    const rawCombat = await this.combat.findState(input.sessionId);
+    const isMaster = game.masterId === input.playerId;
+    const combat =
+      rawCombat && !isMaster ? redactCombatForPlayer(rawCombat) : rawCombat;
 
     return { history, openTest, combat };
   }
