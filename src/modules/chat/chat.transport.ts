@@ -11,7 +11,6 @@ import {
   OutboundEventSchema,
 } from './chat.schemas.js';
 
-/** Frame parsing + outbound encoding. Pure transport helpers, no business rules. */
 export function parseFrame(data: RawData): InboundFrame | null {
   const text = rawToText(data);
   if (text === null) return null;

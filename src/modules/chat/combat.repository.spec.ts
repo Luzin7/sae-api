@@ -212,7 +212,6 @@ class UnparsedConditionError extends Error {
   }
 }
 
-/** Column/value pairs of the `eq`/`and` condition the repository passes to `where`. */
 function conditions(node: unknown): [string, unknown][] {
   const found: [string, unknown][] = [];
   collectConditions(node, found);
@@ -223,11 +222,6 @@ function conditions(node: unknown): [string, unknown][] {
   return found;
 }
 
-/**
- * A Drizzle-shaped fake. Selects return the stored rows, inserts honour the
- * `combatant_session_kind_ref_unique` key under `onConflictDoNothing`, and
- * `session_log` writes record whether they happened inside a transaction.
- */
 function fakeCombatDatabase(options: FakeCombatDatabaseOptions = {}) {
   const store: Record<string, Row[]> = {
     combat_state:

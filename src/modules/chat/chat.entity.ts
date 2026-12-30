@@ -38,20 +38,17 @@ export function withAuthorRole(
   };
 }
 
-/** A player as seen by the wire (`session.state`, `presence`, dice, join). */
 export interface PlayerSummary {
   playerId: string;
   name: string;
 }
 
-/** A connected player in the session roster, with their characters in the game. */
 export interface PlayerPresence {
   playerId: string;
   name: string;
   characterIds: string[];
 }
 
-/** Connected session roster. The master is never duplicated inside `players`. */
 export interface PresenceSnapshot {
   master: PlayerSummary | null;
   players: PlayerPresence[];
@@ -89,11 +86,6 @@ export interface OpenTestSnapshot extends TestDeclaredPayload {
   rolledCharacterIds: string[];
 }
 
-/**
- * Bus events. A domain-level side effect the services publish; the gateway maps
- * it to a wire frame. Events are room-scoped, so they carry no socket concerns
- * and no session id (the room already identifies the session).
- */
 export type RealtimeEvent =
   | ({ type: 'presence' } & PresenceSnapshot)
   | ({ type: 'session.state' } & PresenceSnapshot)

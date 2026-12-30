@@ -19,7 +19,6 @@ export interface ChangeEffortInput {
   delta: number;
 }
 
-/** Only the game's master may change its PE. */
 export class ChangeEffortService {
   constructor(
     private readonly messages: ChatMessageRepository,

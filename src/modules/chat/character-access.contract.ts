@@ -1,12 +1,6 @@
 import type { AttributeKey } from '@shared/rules/attributes.js';
 import type { Condition } from '@shared/rules/conditions.js';
 
-/**
- * Consumer-owned cross-domain contract. The realtime slice needs to resolve a
- * character's vitals and the dice inputs (attribute value, skill bonus, BExp)
- * server-side. The adapter lives in infra and reads `character`,
- * `character_skill` and `skill` directly, so no slice imports another.
- */
 export interface CharacterSnapshot {
   id: string;
   gameId: string;
@@ -77,20 +71,11 @@ export interface CharacterAccess {
     characterId: string,
     skillId: string,
   ): Promise<CharacterSkillRef | null>;
-  /**
-   * Applies a PE gain or recovery to the locked character row: effort capped
-   * at the limit, each excess point costs 1 PS. Effort, HP, version and the
-   * log rows commit together.
-   */
   changeEffort(
     characterId: string,
     delta: number,
     log: VitalsChangeLog,
   ): Promise<EffortChangeResult>;
-  /**
-   * Applies a PS delta to the locked character row: clamp(current + delta, 0,
-   * maxHp). HP, version and the log row commit together.
-   */
   changeHp(
     characterId: string,
     delta: number,

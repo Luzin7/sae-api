@@ -19,7 +19,6 @@ export interface ChangeHpInput {
   delta: number;
 }
 
-/** Only the game's master may change its PS. */
 export class ChangeHpService {
   constructor(
     private readonly messages: ChatMessageRepository,

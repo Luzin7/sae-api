@@ -18,7 +18,6 @@ export interface SetMonsterAfflictionsInput {
   afflictions: AfflictionKey[];
 }
 
-/** Master-only: replaces the afflictions of a monster instance in the combat. */
 export class SetMonsterAfflictionsService {
   constructor(
     private readonly messages: ChatMessageRepository,

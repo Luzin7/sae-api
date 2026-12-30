@@ -17,7 +17,6 @@ export interface ChangeMonsterEffortInput {
   delta: number;
 }
 
-/** Master-only: PE gain or recovery on a monster instance in the combat. */
 export class ChangeMonsterEffortService {
   constructor(
     private readonly messages: ChatMessageRepository,

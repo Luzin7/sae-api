@@ -40,11 +40,6 @@ export interface RollDiceInput {
   testId?: string;
 }
 
-/**
- * Server-side dice resolution. The client only names the character and skill;
- * the attribute value, proficiency bonus and BExp come from persisted state, so
- * a tampered frame cannot inflate a roll.
- */
 export class RollDiceService {
   constructor(
     private readonly messages: ChatMessageRepository,

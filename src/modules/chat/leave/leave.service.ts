@@ -11,12 +11,6 @@ export interface LeaveInput {
   sessionId: string;
 }
 
-/**
- * Best-effort disconnect cleanup: leave the room, persist `player_leave`, then
- * fan out `session.player-left` and refreshed `presence`. Never throws — the
- * socket may already be gone or the session ended. The master never emits
- * `player-left`; their online state is carried by `presence`/`session.state`.
- */
 export class LeaveService {
   constructor(
     private readonly messages: ChatMessageRepository,

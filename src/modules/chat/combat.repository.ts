@@ -19,10 +19,6 @@ export interface CombatantSeed {
   perception: number | null;
 }
 
-/**
- * The turn the caller believes it is advancing from. A concurrent call with
- * the same expected turn is a no-op instead of a second advance.
- */
 export interface AdvanceTurnInput {
   sessionId: string;
   playerId: string | null;
@@ -36,7 +32,6 @@ export interface CharacterEffortRecovery {
   newEffort: number;
 }
 
-/** `recovered` lists only characters whose PE dropped; empty for a stale frame. */
 export interface AdvanceTurnResult {
   state: CombatStatePayload;
   recovered: CharacterEffortRecovery[];
@@ -78,11 +73,6 @@ export interface InstanceHpChange {
   newHp: number;
 }
 
-/**
- * Every state change writes its `combat_state` log row inside the same
- * transaction, so a failed log never leaves an unlogged turn behind.
- * `playerId` is the actor recorded in that row.
- */
 export interface CombatRepository {
   findState(sessionId: string): Promise<CombatStatePayload | null>;
   start(
@@ -103,18 +93,11 @@ export interface CombatRepository {
     roll: () => number,
     playerId: string | null,
   ): Promise<CombatStatePayload>;
-  /**
-   * On an actual advance, every combatant with PE except the one whose turn
-   * starts loses 1 PE inside the same transaction.
-   */
   advanceTurn(input: AdvanceTurnInput): Promise<AdvanceTurnResult>;
-  /** Locks the instance row and applies the PE rule to its effort and HP. */
   changeInstanceEffort(
     input: ChangeInstanceEffortInput,
   ): Promise<InstanceEffortChange>;
-  /** Locks the instance row and clamps its PS to 0..maxHp after the delta. */
   changeInstanceHp(input: ChangeInstanceHpInput): Promise<InstanceHpChange>;
-  /** Replaces the afflictions list of the locked monster instance row. */
   setInstanceAfflictions(
     input: SetInstanceAfflictionsInput,
   ): Promise<{ state: CombatStatePayload }>;

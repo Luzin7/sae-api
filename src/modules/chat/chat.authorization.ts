@@ -28,11 +28,6 @@ export async function requireChatSession(
   return session;
 }
 
-/**
- * Master OR member may observe a session room; the branch itself lives in the
- * shared `requireGameParticipant` guard. Returns the game so callers can check
- * mastery.
- */
 export async function requireChatMember(
   access: GameAccess,
   gameId: string,
@@ -47,16 +42,10 @@ export async function requireChatMember(
   });
 }
 
-/** Master-only actions fail here, after membership is already established. */
 export function requireGameMaster(game: GameRef, playerId: string): void {
   if (game.masterId !== playerId) throw new MasterOnlyError();
 }
 
-/**
- * A character referenced by a frame must live in the same game as the session.
- * A missing character and a foreign one are indistinguishable (no existence
- * leak).
- */
 export async function requireCharacterInGame(
   characters: CharacterAccess,
   gameId: string,
@@ -70,7 +59,6 @@ export async function requireCharacterInGame(
   return character;
 }
 
-/** Only the game's master may change a character's vitals by hand. */
 export async function requireCharacterVitalsMaster(
   characters: CharacterAccess,
   game: GameRef,

@@ -17,11 +17,6 @@ export interface NotifierLogger {
   error(details: object, message: string): void;
 }
 
-/**
- * Best-effort bridge from REST mutations to the live table. A missing active
- * session or a failing dependency never fails the HTTP write: the caller has
- * already persisted the change, the notification is only a freshness bonus.
- */
 export class GameSessionNotifierService implements GameSessionNotifier {
   constructor(
     private readonly sessions: ActiveSessionLookup,

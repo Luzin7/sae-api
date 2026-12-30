@@ -128,13 +128,6 @@ const CombatantWireSchema = z.object({
   perception: z.number().int().nullable(),
 });
 
-/**
- * Inbound frames. Validated at the gateway boundary; a malformed frame never
- * reaches a service. `v` is reserved so the protocol can evolve.
- *
- * `dice.roll` and `character.hp-change` carry ids only: attribute value, skill
- * bonus and BExp are resolved server-side from the character.
- */
 export const InboundFrameSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('session.join'), sessionId: UuidSchema }),
   z.object({
