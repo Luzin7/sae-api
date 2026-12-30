@@ -7,7 +7,6 @@ import {
   type ChatMessage,
   chatRoom,
   type OpenTestSnapshot,
-  redactCombatForPlayer,
   withAuthorRole,
 } from '../chat.entity.js';
 import { resolvePlayerSummary, resolvePresence } from '../chat.players.js';
@@ -15,6 +14,7 @@ import type { ChatMessageRepository } from '../chat.repository.js';
 import { CHAT_HISTORY_LIMIT } from '../chat.schemas.js';
 import type { CombatRepository } from '../combat.repository.js';
 import type { GameAccess } from '@shared/game-access/game-access.contract.js';
+import { redactCombatForPlayer } from '@shared/session/redact-combat-for-player.js';
 import type { CombatStatePayload } from '@modules/session/session.entity.js';
 import type { PlayerDirectory } from '@shared/player-directory/player-directory.contract.js';
 

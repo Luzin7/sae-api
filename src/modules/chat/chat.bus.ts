@@ -1,8 +1,8 @@
+import { redactCombatForPlayer } from '@shared/session/redact-combat-for-player.js';
 import {
   type PrivateEvent,
   type PublicEvent,
   type RealtimeEvent,
-  redactCombatForPlayer,
 } from './chat.entity.js';
 import { PrivateBroadcastError } from './chat.errors.js';
 import type { NotifierLogger } from './game-session-notifier/game-session-notifier.service.js';
